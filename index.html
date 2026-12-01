@@ -330,6 +330,13 @@ function makeSim(scene, opts) {
         for (let m = 0; m < n; m++) W.B[i.id].push({ s: m * i.len / n, ps: m * i.len / n, l: num(i.ml, .8), w: num(i.mw, .8), c: Math.max(1, num(i.pp, 1)), mv: 1, car: 0, did: {}, hold: -1, st: null });
       }
     });
+    /* robots placed too close on a rail are spread apart so they start clear of each other */
+    items.filter(i => i.k === 'rail' && i.len).forEach(rl => {
+      const rs = items.filter(o => o.k === 'robot' && o.rail === rl.id).sort((a, b) => W.R[a.id].x - W.R[b.id].x), sp = (a, b) => (num(a.rw, 4) + num(b.rw, 4)) / 2 + .5;
+      rs.forEach((o, i) => { const Q = W.R[o.id]; Q.x = Math.max(Q.x, i ? W.R[rs[i - 1].id].x + sp(rs[i - 1], o) : num(o.rw, 4) / 2); });
+      for (let i = rs.length - 1; i >= 0; i--) { const Q = W.R[rs[i].id], lim = i < rs.length - 1 ? W.R[rs[i + 1].id].x - sp(rs[i], rs[i + 1]) : rl.len - num(rs[i].rw, 4) / 2; if (Q.x > lim) Q.x = lim; }
+      rs.forEach(o => { W.R[o.id].tx = W.R[o.id].x; });
+    });
   }
 
   function place(R) {
@@ -520,34 +527,46 @@ function makeSim(scene, opts) {
       const cl = (x) => Math.max(num(r.rw, 4) / 2, Math.min(rail.len - num(r.rw, 4) / 2, x));
       const arrived = () => Math.abs(R.x - R.tx) < .03 && Math.abs(R.vel) < .08;
       const startPick = (sr) => { const p = partOf(sr); p.rob = r.id; R.rec = { s: sr.s, k: sr.k, h: sr.h, part: p }; R.tx = cl(stopPos(rail, sr.s, 'src')); R.ph = 'toPick'; };
-      const canDo = (o, ox, sp, dp) => {
-        const ow = num(o.rw, 4); let s0 = Math.min(ox, sp), s1 = Math.max(ox, sp); if (dp != null) { s0 = Math.min(s0, dp); s1 = Math.max(s1, dp); }
-        return !items.some(p => { if (p.k !== 'robot' || p.rail !== rail.id || p === o) return false; const Q = W.R[p.id], sep = (ow + num(p.rw, 4)) / 2 + .5, inS = Q.x > s0 - sep + 1e-6 && Q.x < s1 + sep - 1e-6; if (!inS) return false; if (Q.ph === 'idle' && !Q.job) return Q.x > ox ? s1 + sep > rail.len - num(p.rw, 4) / 2 + 1e-6 : s0 - sep < num(p.rw, 4) / 2 - 1e-6; return true; });
+      /* Rail rules: a robot reserves the stretch of rail its job needs (all or nothing, so two robots can never wait on each other),
+         idle robots in that stretch are pushed aside if there is room (they cannot pass each other), robots mid-job are never disturbed. */
+      const sepP = (o, p) => (num(o.rw, 4) + num(p.rw, 4)) / 2 + .5;
+      const clo = (o, x) => Math.max(num(o.rw, 4) / 2, Math.min(rail.len - num(o.rw, 4) / 2, x));
+      const ivl = (o, ox, j, sp, dp) => {
+        let L = [ox, sp]; if (dp != null) L.push(dp);
+        if (j.n > 1) { cand(j.f).forEach(q => L.push(stopPos(rail, q, 'src'))); cand(j.t).forEach(q => L.push(stopPos(rail, q, 'dst'))); }
+        L = L.map(x => clo(o, x)); return [Math.min(...L), Math.max(...L)];
       };
+      const plan = (o, a, b, all) => {
+        const ord = items.filter(p => p.k === 'robot' && p.rail === rail.id).map(p => { const Q = W.R[p.id]; return { p, x: Q.x, fx: p === o ? [a, b] : (all ? null : Q.res || null) }; }).sort((u, v) => (u.x - v.x) || (u.p.id < v.p.id ? -1 : 1));
+        const n = ord.length, E = 1e-6, lb = [], ub = [];
+        let pe = 0; for (let i = 0; i < n; i++) { const e = ord[i], w = num(e.p.rw, 4), st = i ? pe + sepP(ord[i - 1].p, e.p) : w / 2; lb[i] = st; if (e.fx) { if (e.fx[0] < st - E) return null; pe = e.fx[1]; } else pe = st; }
+        let ps = 0; for (let i = n - 1; i >= 0; i--) { const e = ord[i], w = num(e.p.rw, 4), lim = i < n - 1 ? ps - sepP(e.p, ord[i + 1].p) : rail.len - w / 2; ub[i] = lim; if (e.fx) { if (e.fx[1] > lim + E) return null; ps = e.fx[0]; } else { if (lim < lb[i] - E) return null; ps = lim; } }
+        return ord.map((e, i) => ({ p: e.p, x: e.fx ? e.x : Math.max(lb[i], Math.min(e.x, ub[i])), fx: e.fx }));
+      };
+      const canDo = (o, ox, j, sp, dp, all) => { const v = ivl(o, ox, j, sp, dp); return !!plan(o, v[0], v[1], all); };
       if (R.ph === 'idle') {
         for (const j of jobs(r)) {
           const sr = findReady(j.f, r.id, rc()); if (!sr) continue; const part = partOf(sr), sp = stopPos(rail, sr.s, 'src');
           let ds = null, dp = null;
           if (j.n === 1) { ds = findAccept(j.t, part, rc()); if (!ds) continue; dp = stopPos(rail, ds.s, 'dst'); }
-          if (!canDo(r, R.x, sp, dp)) continue;
-          if (peers.some(o => { const Q = W.R[o.id]; return Q.ph === 'idle' && !Q.job && Math.abs(Q.x - sp) < Math.abs(R.x - sp) - 1e-6 && jobs(o).some(j2 => j2.f === j.f) && canDo(o, Q.x, sp, dp); })) continue;
+          const iv = ivl(r, R.x, j, sp, dp), pl = plan(r, iv[0], iv[1]); if (!pl) { if (![r, ...peers].filter(o => jobs(o).some(j2 => j2.f === j.f && j2.t === j.t)).some(o => canDo(o, W.R[o.id].x, j, sp, dp, 1))) flag('rail', `${nmx(r)} cannot carry from ${nmx(sr.s)} to ${ds ? nmx(ds.s) : 'its drop-off'}: the other robots on the rail cannot pass each other, so they would have to be out past the end of the rail. Move that pick-up or drop-off closer, split the rail into zones, or use fewer robots on it.`); continue; }
+          if (peers.some(o => { const Q = W.R[o.id]; return Q.ph === 'idle' && !Q.job && Math.abs(Q.x - sp) < Math.abs(R.x - sp) - 1e-6 && jobs(o).some(j2 => j2.f === j.f) && canDo(o, Q.x, j, sp, dp); })) continue;
           if (ds) { reserve(ds); R.part = part; }
-          R.job = j; R.mode = 'rail'; R.got = []; R.placed = 0; startPick(sr); W.ev++; break;
+          pl.forEach(e => { if (e.p !== r && !e.fx && Math.abs(e.x - W.R[e.p.id].x) > 1e-6) W.R[e.p.id].tx = e.x; }); R.res = iv; R.job = j; R.mode = 'rail'; R.got = []; R.placed = 0; startPick(sr); W.ev++; break;
         }
       } else if (R.ph === 'toPick') { if (arrived()) { R.ph = 'picking'; R.pt0 = T; R.pd = Math.max(.05, R.job.pk); R.tmr = T + R.pd; } }
       else if (R.ph === 'picking') {
-        if (T >= R.tmr) { const p = grab(R.rec); R.got.push(p); R.src = R.rec.s; W.ev++; if (R.got.length >= R.job.n) { if (R.job.n === 1) { R.part = p; R.tx = R.dstPos; R.ph = 'toPlace'; } else { R.part = { l: Math.max(...R.got.map(x => x.l)), w: Math.max(...R.got.map(x => x.w || 1)), c: R.got.reduce((a, x) => a + (x.c || 1), 0), kd: 0, q: R.got[0].q }; R.got = []; R.ph = 'wait'; } } else R.ph = 'gather'; }
+        if (T >= R.tmr) { const p = grab(R.rec); R.got.push(p); R.src = R.rec.s; W.ev++; if (R.got.length >= R.job.n) { if (R.job.n === 1) { R.part = p; R.tx = R.dstPos; R.ph = 'toPlace'; R.res = [Math.min(R.x, R.dstPos), Math.max(R.x, R.dstPos)]; } else { R.part = { l: Math.max(...R.got.map(x => x.l)), w: Math.max(...R.got.map(x => x.w || 1)), c: R.got.reduce((a, x) => a + (x.c || 1), 0), kd: 0, q: R.got[0].q }; R.got = []; R.ph = 'wait'; } } else R.ph = 'gather'; }
       } else if (R.ph === 'gather') { const sr = findReady(R.job.f, r.id, rc()); if (sr) { startPick(sr); if (Math.abs(R.tx - R.x) < .03) { R.ph = 'toPick'; } } }
       else if (R.ph === 'wait') { const ds = findAccept(R.job.t, R.part, rc()); if (ds) { reserve(ds); R.tx = R.dstPos; R.ph = 'toPlace'; } else R.blk = 1; }
       else if (R.ph === 'toPlace') { if (arrived()) { R.ph = 'placing'; R.pt0 = T; R.pd = Math.max(.05, R.job.pl); R.tmr = T + R.pd; } }
-      else if (R.ph === 'placing') { if (T >= R.tmr) { if (place(R)) { R.job = null; R.part = null; R.rec = null; R.ph = 'idle'; R.mode = ''; R.placed = 1; W.ev++; } else R.blk = 1; } }
+      else if (R.ph === 'placing') { if (T >= R.tmr) { if (place(R)) { R.job = null; R.part = null; R.rec = null; R.ph = 'idle'; R.mode = ''; R.placed = 1; R.res = null; W.ev++; } else R.blk = 1; } }
       if (R.ph === 'picking' || R.ph === 'placing') W.RT[r.id].hand += dt;
       /* motion with speed, acceleration and neighbours that cannot be passed */
       const vmax = toFtS(rail.v, rail.vu), acc = toFtS2(rail.a, rail.au), w = num(r.rw, 4);
       let lo = w / 2, hi = rail.len - w / 2, tx = Math.max(lo, Math.min(hi, R.tx));
       peers.forEach(o => { const Q = W.R[o.id], sep = (w + num(o.rw, 4)) / 2 + .5; if (Q.x < R.x || (Q.x === R.x && o.id < r.id)) lo = Math.max(lo, Q.x + sep); else hi = Math.min(hi, Q.x - sep); });
-      if (tx > hi) { peers.forEach(o => { const Q = W.R[o.id]; if (Q.x > R.x && Q.ph === 'idle' && !Q.job) Q.tx = Math.min(rail.len - num(o.rw, 4) / 2, tx + (w + num(o.rw, 4)) / 2 + .5); }); tx = hi; }
-      if (tx < lo) { peers.forEach(o => { const Q = W.R[o.id]; if (Q.x < R.x && Q.ph === 'idle' && !Q.job) Q.tx = Math.max(num(o.rw, 4) / 2, tx - (w + num(o.rw, 4)) / 2 - .5); }); tx = lo; }
+      tx = Math.max(lo, Math.min(hi, tx));
       const d = tx - R.x, vd = Math.sign(d) * Math.min(vmax, Math.sqrt(2 * acc * Math.abs(d)));
       let dv = vd - R.vel; dv = Math.max(-acc * dt, Math.min(acc * dt, dv)); R.vel += dv;
       let nx = R.x + R.vel * dt; if ((nx - tx) * (R.x - tx) < 0 || Math.abs(d) < 1e-3) { nx = tx; R.vel = 0; }
