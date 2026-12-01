@@ -312,10 +312,12 @@ function makeSim(scene, opts) {
     items.forEach(s => { if (isStn(s)) s.rb = items.some(r => r.k === 'robot' && jobs(r).some(j => match(j.f, s.id))); });
     const g = {}; items.forEach(k => { if (k.k === 'pick') (g[k.on] = g[k.on] || []).push(k); });
     Object.values(g).forEach(a => { a.sort((p, q) => p.at - q.at); a.forEach((k, j) => { k._i = j; k._n = a.length; }); });
-    W = { issue: null, gw: 0, RT: {}, t: 0, ev: 0, pin: 0, out: 0, pl: 0, miss: 0, blk: 0, sw: 0, out0: 0, t0: 0, B: {}, P: {}, ST: {}, H: {}, D: {}, R: {}, TS: {}, SR: {}, STAT: {}, SB: {}, FIN: {} };
+    W = { issue: null, gw: 0, RT: {}, t: 0, ev: 0, pin: 0, out: 0, pl: 0, miss: 0, blk: 0, sw: 0, out0: 0, t0: 0, B: {}, P: {}, ST: {}, H: {}, D: {}, R: {}, TS: {}, SR: {}, STAT: {}, SB: {}, FIN: {}, N: {}, G: {} };
     ALL.forEach(b => { W.B[b.id] = []; });
     items.forEach(i => {
       W.STAT[i.id] = { w: 0, b: 0, s: 0 }; W.SB[i.id] = 'idle'; W.FIN[i.id] = 0;
+      if (i.k === 'nest') { const cp = Math.max(1, Math.round(num(i.cap, 4))), st = Math.max(0, Math.min(cp, Math.round(num(i.start, 0)))); W.N[i.id] = { p: Array.from({ length: st }, () => ({ s: 1, l: 1.5, w: 1.5, c: 1, kd: 0, q: 0 })), rsv: 0, cap: cp, peak: st, ft: 0 }; }
+      if (i.k === 'gate') { const sr = items.find(x => x.k === 'src' && x.on === i.on), pl = sr ? num(sr.l, 1.5) : 1.5; W.G[i.id] = { nx: 0, cnt: 0, open: 0, hp: null, he: 0, lvl: 0, peak: 0, ft: 0, hold: 0, pl, cap: i.type === 'buf' ? Math.max(1, Math.floor((Math.max(.5, num(i.len, 6)) - pl) / (pl + .05)) + 1) : 1 }; }
       if (i.k === 'pick') W.P[i.id] = { rdy: 0, car: null, t0: 0, placed: 1, blk: 0, rsv: 0 };
       if (i.k === 'bin') W.FIN[i.id] = 0;
       if (i.k === 'robot') W.RT[i.id] = { travel: 0, hand: 0 };
@@ -346,6 +348,7 @@ function makeSim(scene, opts) {
     if (d.k === 'stack') { const s = W.ST[d.id]; s.lay++; s.res--; s.c = p.c; W.pl += p.c; return true; }
     if (d.k === 'dial') { const q = W.D[d.id]; if (q.ph !== 0 || q.c[0]) return false; q.c[0] = p; q.rsv = 0; return true; }
     if (d.k === 'bin') { W.out += (p.pn || p.c); W.FIN[d.id] += (p.pn || p.c); return true; }
+    if (d.k === 'nest') { const q = W.N[d.id]; q.p.push(p); q.rsv = Math.max(0, q.rsv - 1); q.peak = Math.max(q.peak, q.p.length); return true; }
     return true;
   }
   function unitXY(i, role) {
@@ -354,8 +357,16 @@ function makeSim(scene, opts) {
   }
   function stopPos(rail, i, role) {
     const v = role === 'src' ? (i.rps != null && i.rps !== '' ? i.rps : i.rpos) : (i.rpd != null && i.rpd !== '' ? i.rpd : i.rpos);
-    if (v != null && v !== '') return num(v, 0);
-    const q = unitXY(i, role); return q ? near(rail, q[0], q[1]) : 0;
+    const q = unitXY(i, role); let base = v != null && v !== '' ? num(v, 0) : (q ? near(rail, q[0], q[1]) : 0);
+    /* a nest that one rail robot fills and another empties: the two robots cannot stand on the same spot, so they use opposite sides of it */
+    if (i.k === 'nest' && !((role === 'src' ? i.rps : i.rpd) != null && (role === 'src' ? i.rps : i.rpd) !== '')) {
+      const rs = items.filter(o => o.k === 'robot' && o.rail === rail.id), hit = (sp) => (o) => jobs(o).some(j => match(sp === 'f' ? j.f : j.t, i.id)), fill = rs.filter(hit('t')), empt = rs.filter(hit('f'));
+      if (fill.length && empt.length && !(fill.length === 1 && empt.length === 1 && fill[0] === empt[0])) {
+        const av = a => a.reduce((t, o) => t + num(o.pos, 0), 0) / a.length, wf = Math.max(...fill.map(o => num(o.rw, 4))), we = Math.max(...empt.map(o => num(o.rw, 4))), off = ((wf + we) / 2 + .5) / 2, dir = av(empt) >= av(fill) ? 1 : -1;
+        base += role === 'src' ? dir * off : -dir * off;
+      }
+    }
+    return base;
   }
   const ordered = (spec, rc, role) => { const L = cand(spec); return rc ? L.slice().sort((a, b) => Math.abs(stopPos(rc.rail, a, role) - rc.x) - Math.abs(stopPos(rc.rail, b, role) - rc.x)) : L; };
   function findReady(spec, rid, rc) {
@@ -363,6 +374,7 @@ function makeSim(scene, opts) {
       if (isBelt(s)) { const L = W.B[s.id], h = L && L[0]; if (h && !h.rob && s.to === rid && h.s >= s.len - h.l / 2 - 1e-6) return { s, k: 'b' }; }
       else if (isStn(s)) { const h = W.H[s.id].find(x => x.p && !x.p.rob && W.t >= x.e); if (h) return { s, k: 's', h }; }
       else if (s.k === 'dial') { const q = W.D[s.id], N = q.c.length; if (q.c[N - 1] && !q.c[N - 1].rob && q.ph === 0) return { s, k: 'd' }; }
+      else if (s.k === 'nest') { const p = W.N[s.id].p.find(x => !x.rob); if (p) return { s, k: 'n', p }; }
     }
     return null;
   }
@@ -372,6 +384,7 @@ function makeSim(scene, opts) {
       else if (isBelt(s)) { const L = W.B[s.id]; if (L && s.sg && clear(L, part.l)) return { s }; }
       else if (s.k === 'stack') { const q = W.ST[s.id]; if (q && q.lay + q.res < s.n && !q.pend) return { s }; }
       else if (s.k === 'dial') { const q = W.D[s.id]; if (q && !q.c[0] && !q.rsv) return { s }; }
+      else if (s.k === 'nest') { const q = W.N[s.id]; if (q && q.p.length + q.rsv < q.cap) return { s }; }
       else if (s.k === 'bin') return { s };
     }
     return null;
@@ -459,7 +472,22 @@ function makeSim(scene, opts) {
       const L = W.B[b.id], v = b.v / 60;
       if (b.loop) { moveLoop(b, L, v, dt, T); return; }
       L.sort((a, c) => c.s - a.s); let lead = null;
-      L.forEach(p => { p.ps = p.s; let ns = p.s + v * dt; if (lead) ns = Math.min(ns, lead.s - (lead.l + p.l) / 2 - .05); ns = Math.min(ns, b.to ? b.len - p.l / 2 : b.len + p.l / 2 + 1); if (ns > p.s) p.s = ns; lead = p; });
+      const GT = items.filter(g => g.k === 'gate' && g.on === b.id && W.G[g.id]).map(g => { const zs = Math.max(0, Math.min(b.len, num(g.at, 0))); return { g, zs, at: g.type === 'buf' ? Math.min(b.len, zs + Math.max(.5, num(g.len, 6))) : zs, G: W.G[g.id] }; });
+      const past = (p, o) => p.s > o.at + 1e-6 || (p.s > o.at - 1e-6 && p.pg && p.pg[o.g.id]);
+      L.forEach(p => { p.ps = p.s; let ns = p.s + v * dt; if (lead) ns = Math.min(ns, lead.s - (lead.l + p.l) / 2 - .05); ns = Math.min(ns, b.to ? b.len - p.l / 2 : b.len + p.l / 2 + 1); GT.forEach(o => { if (!past(p, o) && ns > o.at && o.g.type !== 'buf' || !past(p, o) && ns > o.at && o.g.type === 'buf' && num(o.g.n, 1) > 1) ns = Math.max(p.s, o.at); }); if (ns > p.s) p.s = ns; lead = p; });
+      /* stops, escapements and buffer zones: decide whether the part waiting at each gate may go */
+      GT.forEach(o => {
+        const g = o.g, G = o.G, head = L.find(p => !past(p, o) && Math.abs(p.s - o.at) < 1e-6);
+        const lvl = g.type === 'buf' ? L.filter(p => p.s >= o.zs + G.pl / 2 - 1e-6 && p.s <= o.at - G.pl / 2 + 1e-6).length : 0, lg = L.filter(p => !past(p, o) && p.s >= o.zs - 1e-6 && p.s <= o.at + 1e-6).length;
+        G.lvl = lvl; if (lvl > G.peak) G.peak = lvl; if (lvl >= G.cap) G.ft += dt; G.hold = 0;
+        const go = p => { p.pg = p.pg || {}; p.pg[g.id] = 1; W.ev++; };
+        if (g.type === 'esc') {
+          if (head) { if (T >= G.nx - 1e-9) { if (G.cnt === 0) G.t0 = T; go(head); G.cnt++; if (G.cnt >= Math.max(1, Math.round(num(g.n, 1)))) { G.cnt = 0; G.nx = G.t0 + Math.max(0, num(g.t, 1)); } } else G.hold = 1; }
+        } else if (g.type === 'buf') {
+          const nb = Math.max(1, Math.round(num(g.n, 1)));
+          if (nb > 1) { if (!head && lg === 0) G.open = 0; if (head) { if (G.open <= 0 && lg >= nb) G.open = nb; if (G.open > 0) { go(head); G.open--; } else G.hold = 1; } }
+        } else if (head) { if (G.hp !== head) { G.hp = head; G.he = T + Math.max(0, num(g.t, 1)); } if (T >= G.he - 1e-9) { go(head); G.hp = null; } else G.hold = 1; }
+      });
       const h = L[0]; if (!h) return;
       if (!b.to) { if (h.s >= b.len + h.l / 2 + .9) { L.shift(); if (items.some(k => k.k === 'pick' && k.on === b.id)) { W.miss++; flag('miss', 'A set of panels reached the end of the conveyor without being picked up. ' + items.filter(k => k.k === 'pick' && k.on === b.id).map(k => { const q = W.P[k.id], st = I(k.dest), s = st && W.ST[st.id]; return nmx(k) + ': ' + (q.car ? (q.blk ? 'was holding a panel, waiting because ' + stackWhy(st, s) : 'was busy placing a panel') : T < q.rdy ? 'was still finishing its pick-to-pick time' : s && k.wt === 'skip' && !(s.lay + s.res < st.n && !s.pend) ? 'let it pass because ' + stackWhy(st, s) : 'was not that gantry\'s turn'); }).join('. ') + '.'); } else { W.out += (h.pn || h.c); W.FIN[b.id] = (W.FIN[b.id] || 0) + (h.pn || h.c); } W.ev++; } return; }
       const t = I(b.to); if (!t || h.s < b.len - h.l / 2 - 1e-6) return;
@@ -513,17 +541,17 @@ function makeSim(scene, opts) {
       });
     });
     /* robots */
-    const take = (sr) => sr.k === 'b' ? W.B[sr.s.id].shift() : sr.k === 's' ? (() => { const p = sr.h.p; sr.h.p = null; return p; })() : (() => { const q = W.D[sr.s.id], N = q.c.length, p = q.c[N - 1]; q.c[N - 1] = null; return p; })();
+    const take = (sr) => sr.k === 'n' ? (() => { const q = W.N[sr.s.id], i = q.p.indexOf(sr.p); return q.p.splice(i, 1)[0]; })() : sr.k === 'b' ? W.B[sr.s.id].shift() : sr.k === 's' ? (() => { const p = sr.h.p; sr.h.p = null; return p; })() : (() => { const q = W.D[sr.s.id], N = q.c.length, p = q.c[N - 1]; q.c[N - 1] = null; return p; })();
     const begin = (R, j, part, ds) => {
       R.job = j; R.mode = 'xfer'; R.t0 = T; R.cyc = j.c; R.part = part; R.dst = ds.s; R.placed = 0; R.got = [];
-      if (isStn(ds.s)) { R.h = ds.h; ds.h.rsv = 1; } else if (ds.s.k === 'stack') W.ST[ds.s.id].res++; else if (ds.s.k === 'dial') W.D[ds.s.id].rsv = 1;
+      if (isStn(ds.s)) { R.h = ds.h; ds.h.rsv = 1; } else if (ds.s.k === 'stack') W.ST[ds.s.id].res++; else if (ds.s.k === 'dial') W.D[ds.s.id].rsv = 1; else if (ds.s.k === 'nest') W.N[ds.s.id].rsv++;
       W.ev++;
     };
     const railRobot = (r, R, rail) => {
       const rc = () => ({ rail, x: R.x }), peers = items.filter(o => o.k === 'robot' && o.rail === rail.id && o !== r);
-      const partOf = (sr) => sr.k === 'b' ? W.B[sr.s.id][0] : sr.k === 's' ? sr.h.p : W.D[sr.s.id].c[W.D[sr.s.id].c.length - 1];
-      const grab = (rec) => { const p = rec.part; if (rec.k === 'b') { const L = W.B[rec.s.id], i = L.indexOf(p); if (i >= 0) L.splice(i, 1); } else if (rec.k === 's') { if (rec.h.p === p) rec.h.p = null; } else { const q = W.D[rec.s.id], N = q.c.length; if (q.c[N - 1] === p) q.c[N - 1] = null; } delete p.rob; return p; };
-      const reserve = (ds) => { R.dst = ds.s; R.dstPos = cl(stopPos(rail, ds.s, 'dst')); if (isStn(ds.s)) { R.h = ds.h; ds.h.rsv = 1; } else if (ds.s.k === 'stack') W.ST[ds.s.id].res++; else if (ds.s.k === 'dial') W.D[ds.s.id].rsv = 1; };
+      const partOf = (sr) => sr.k === 'n' ? sr.p : sr.k === 'b' ? W.B[sr.s.id][0] : sr.k === 's' ? sr.h.p : W.D[sr.s.id].c[W.D[sr.s.id].c.length - 1];
+      const grab = (rec) => { const p = rec.part; if (rec.k === 'n') { const L = W.N[rec.s.id].p, i = L.indexOf(p); if (i >= 0) L.splice(i, 1); } else if (rec.k === 'b') { const L = W.B[rec.s.id], i = L.indexOf(p); if (i >= 0) L.splice(i, 1); } else if (rec.k === 's') { if (rec.h.p === p) rec.h.p = null; } else { const q = W.D[rec.s.id], N = q.c.length; if (q.c[N - 1] === p) q.c[N - 1] = null; } delete p.rob; return p; };
+      const reserve = (ds) => { R.dst = ds.s; R.dstPos = cl(stopPos(rail, ds.s, 'dst')); if (isStn(ds.s)) { R.h = ds.h; ds.h.rsv = 1; } else if (ds.s.k === 'stack') W.ST[ds.s.id].res++; else if (ds.s.k === 'dial') W.D[ds.s.id].rsv = 1; else if (ds.s.k === 'nest') W.N[ds.s.id].rsv++; };
       const cl = (x) => Math.max(num(r.rw, 4) / 2, Math.min(rail.len - num(r.rw, 4) / 2, x));
       const arrived = () => Math.abs(R.x - R.tx) < .03 && Math.abs(R.vel) < .08;
       const startPick = (sr) => { const p = partOf(sr); p.rob = r.id; R.rec = { s: sr.s, k: sr.k, h: sr.h, part: p }; R.tx = cl(stopPos(rail, sr.s, 'src')); R.ph = 'toPick'; };
@@ -595,7 +623,7 @@ function makeSim(scene, opts) {
         for (const j of jobs(r)) {
           const sr = findReady(j.f, r.id); if (!sr) continue;
           if (j.n > 1) { R.job = j; R.mode = 'gather'; R.got = [take(sr)]; R.src = sr.s; R.dst = null; R.placed = 1; W.ev++; if (R.got.length >= j.n) { R.mode = 'wait'; R.part = R.got[0]; R.got = []; } break; }
-          const part = sr.k === 'b' ? W.B[sr.s.id][0] : sr.k === 's' ? sr.h.p : W.D[sr.s.id].c[W.D[sr.s.id].c.length - 1];
+          const part = sr.k === 'n' ? sr.p : sr.k === 'b' ? W.B[sr.s.id][0] : sr.k === 's' ? sr.h.p : W.D[sr.s.id].c[W.D[sr.s.id].c.length - 1];
           const ds = findAccept(j.t, part); if (!ds) continue;
           take(sr); R.src = sr.s; begin(R, j, part, ds); break;
         }
@@ -629,14 +657,16 @@ function makeSim(scene, opts) {
       else if (i.k === 'robot') { const R = W.R[i.id]; if (R.blk) { b = 1; tag = 'block'; } else if (R.job) { w = 1; tag = 'work'; } else { s = 1; tag = 'starve'; } }
       else if (i.k === 'pick') { const p = W.P[i.id]; if (p.blk) { b = 1; tag = 'block'; } else if (p.car) { w = 1; tag = 'work'; } else { s = 1; tag = 'starve'; } }
       else if (i.k === 'tst') { const n = W.TS[i.id].n, h = headsOf(i); w = Math.min(1, n / h); s = 1 - w; tag = n ? 'work' : 'starve'; }
+      else if (i.k === 'nest') { const q = W.N[i.id]; w = q.p.length / q.cap; s = 1 - w; if (q.p.length >= q.cap) q.ft += dt; if (q.p.length > q.peak) q.peak = q.p.length; tag = q.p.length >= q.cap ? 'block' : q.p.length ? 'work' : 'starve'; }
+      else if (i.k === 'gate') { const G = W.G[i.id]; if (i.type === 'buf') { w = Math.min(1, G.lvl / G.cap); s = 1 - w; tag = G.lvl >= G.cap ? 'block' : G.lvl ? 'work' : 'starve'; } else { w = G.hold ? 1 : 0; s = 1 - w; tag = G.hold ? 'work' : 'starve'; } }
       else return;
       A.w += w * dt; A.b += b * dt; A.s += s * dt; W.SB[i.id] = tag;
     });
   }
-  function resetStats() { W.out0 = W.out; W.t0 = W.t; W.gw = 0; W.blk = 0; W.miss = 0; W.sw = 0; Object.values(W.STAT).forEach(a => { a.w = a.b = a.s = 0; }); Object.values(W.RT).forEach(a => { a.travel = a.hand = 0; }); Object.keys(W.FIN).forEach(k => { W.FIN[k] = 0; }); }
+  function resetStats() { W.out0 = W.out; W.t0 = W.t; W.gw = 0; W.blk = 0; W.miss = 0; W.sw = 0; Object.values(W.STAT).forEach(a => { a.w = a.b = a.s = 0; }); Object.values(W.RT).forEach(a => { a.travel = a.hand = 0; }); Object.values(W.N).forEach(q => { q.peak = q.p.length; q.ft = 0; }); Object.values(W.G).forEach(q => { q.peak = q.lvl; q.ft = 0; }); Object.keys(W.FIN).forEach(k => { W.FIN[k] = 0; }); }
   function run(T, warm) { let w = false; while (W.t < T - 1e-9) { step(Math.min(.05, T - W.t)); if (!w && W.t >= warm) { resetStats(); w = true; } } }
   function rate() { const dt = W.t - W.t0; return dt > 0 ? (W.out - W.out0) * 60 / dt : 0; }
-  function stats() { const dt = Math.max(1e-9, W.t - W.t0), o = {}; items.forEach(i => { const a = W.STAT[i.id]; if (a.w + a.b + a.s > 0) o[i.id] = { util: a.w / dt, block: a.b / dt, starve: a.s / dt, fin: W.FIN[i.id] }; if (W.RT[i.id]) { o[i.id].trav = W.RT[i.id].travel / dt; o[i.id].hand = W.RT[i.id].hand / dt; } }); return o; }
+  function stats() { const dt = Math.max(1e-9, W.t - W.t0), o = {}; items.forEach(i => { const a = W.STAT[i.id]; if (a.w + a.b + a.s > 0) o[i.id] = { util: a.w / dt, block: a.b / dt, starve: a.s / dt, fin: W.FIN[i.id] }; if (W.RT[i.id]) { o[i.id].trav = W.RT[i.id].travel / dt; o[i.id].hand = W.RT[i.id].hand / dt; } const q = W.N[i.id] || W.G[i.id]; if (q && (i.k === 'nest' || i.type === 'buf')) o[i.id].buf = { cap: q.cap, peak: q.peak, avg: a.w / dt * q.cap, full: q.ft / dt }; }); return o; }
   init();
   return { S, items, I, step, run, rate, stats, resetStats, init, pt, near, get W() { return W; }, get ALL() { return ALL; }, get LN() { return LN; }, target };
 }
@@ -653,7 +683,7 @@ function analyze(scene, T) {
   let supply = 0; scene.items.forEach(i => { if (i.k === 'src' && i.mode !== 'rate') { const b = scene.items.find(x => x.id === i.on); if (b && b.v > 0) supply += num(i.c, 1) * 60 / (num(i.pitch, 1) / (b.v / 60)); } });
   const required = target > 0 ? target : (supply > 0 ? supply : 0);
   const achieved = needsSat ? cr : dr;
-  const machines = scene.items.filter(i => ['stn', 'zone', 'dial', 'robot', 'pick', 'tst'].includes(i.k));
+  const machines = scene.items.filter(i => ['stn', 'zone', 'dial', 'robot', 'pick', 'tst'].includes(i.k) || (i.k === 'gate' && i.type !== 'buf'));
   const ref = needsSat ? cs : ds;
   let bn = null, bu = -1; machines.forEach(m => { const u = (ref[m.id] || {}).util || 0; if (u > bu + 1e-9) { bu = u; bn = m; } });
   let status = 'info', tightWhy = '';
@@ -682,6 +712,7 @@ function analyze(scene, T) {
 function suggest(m, r, st) {
   const f = x => (+x).toFixed(1), o = [], nm = m.name || m.id;
   if (m.k === 'stn') { const h = headsOf(m), t = num(m.t, 1); o.push(`${nm}: add parallel machines (${h} -> ${Math.ceil(h * r - 1e-9)}) or cut its time from ${f(t)} s to ${f(t / r)} s.`); }
+  else if (m.k === 'gate') { const t = num(m.t, 1); o.push(m.type === 'esc' ? `${nm}: release ${Math.max(1, Math.round(num(m.n, 1)))} part${num(m.n, 1) > 1 ? 's' : ''} every ${f(t)} s now. Release them every ${f(t / r)} s, or let more parts out each time.` : `${nm}: each part waits ${f(t)} s here, plus the time for the next one to move up. Cut the stop time to about ${f(t / r)} s, or add a second stop in parallel.`); }
   else if (m.k === 'zone') { o.push(`${nm}: it must handle each bundle ${f((r - 1) * 100)}% faster, or add a second one.`); }
   else if (m.k === 'dial') { const sp = dialSpec(m), c = num(m.ix, 0) + num(m.st, 0) + sp.pr, nc = c / r; const cut = c - nc; o.push(`${nm}: the cycle must drop from ${f(c)} s to ${f(nc)} s. That is ${f(cut)} s less in index + settle + the slowest station (now ${f(sp.pr)} s).`);
     if (sp.names.length) { const sl = sp.names.map((n, i) => [n, sp.times[i]]).sort((a, b) => b[1] - a[1])[0]; o.push(`The slowest station on ${nm} is ${sl[0]} (${f(sl[1])} s). Speeding up the others will not help until it is faster.`); } }
@@ -713,7 +744,7 @@ let scene={target:10,items:[]}, sel=[], sim=null, ana=null, cmp=null, speed=4, p
 speed=4;
 const V={s:8,ox:60,oy:60};
 const cv=$('cv'),ctx=cv.getContext('2d');
-const KIND={belt:'Conveyor',src:'Source',stn:'Machine',zone:'Strapper',dial:'Index table',robot:'Robot',pick:'Gantry',stack:'Stack',track:'Mover loop / async conveyor',tst:'Station on loop',bin:'Bin',rail:'Linear rail'};
+const KIND={belt:'Conveyor',src:'Source',stn:'Machine',zone:'Strapper',dial:'Index table',robot:'Robot',pick:'Gantry',stack:'Stack',track:'Mover loop / async conveyor',tst:'Station on loop',bin:'Bin',rail:'Linear rail',nest:'Part nest',gate:'Stop / escapement / buffer'};
 const r1=v=>Math.round(v*10)/10;
 function snap(){return JSON.stringify(scene,(k,v)=>(k==='gp'||k==='sg'||k==='len')?undefined:v)}
 function push(){hist.push(snap());redo.length=0;if(hist.length>80)hist.shift()}
@@ -750,7 +781,8 @@ function dialPitch(d){return nestN(d)>1?4.8:3.8}
 function dialCR(d){return dialPitch(d)*.4}
 function dialR(d){return Math.max(4.8,Math.max(2,Math.round(num(d.n,6)))*dialPitch(d)/6.2832)}
 function dialCell(d,i,f){const n=Math.max(2,Math.round(num(d.n,6)));if(d.gp&&PSH.includes(d.shape)){const q=C.pt(d,(i+(f||0)+.5)*d.len/n);return[q[0],q[1]]}const x=num(d.x,0),y=num(d.y,0);if(d.shape==='line'){const p=dialPitch(d);return[x+(i+(f||0)-(n-1)/2)*p,y]}const a=((num(d.rot,-90))+(i+(f||0))*360/n)*Math.PI/180,r=dialR(d);return[x+r*Math.cos(a),y+r*Math.sin(a)]}
-function boxOf(i){const h=Math.max(4,Math.round(num(i.heads,1))*3+1);return i.k==='zone'?[8,5]:[6,h]}
+function nestBox(i){const n=Math.max(1,Math.round(num(i.cap,4))),c=Math.min(n,6),r=Math.ceil(n/c);return[c*2.3+1.2,r*2.3+1.6]}
+function boxOf(i){if(i.k==='nest')return nestBox(i);const h=Math.max(4,Math.round(num(i.heads,1))*3+1);return i.k==='zone'?[8,5]:[6,h]}
 function ctr(i){if(!i)return[0,0];
  if(i.k==='robot'&&i.rail){const b=I(i.rail);if(b&&b.gp){const R=sim&&sim.W.R[i.id],p=C.pt(b,R?R.x:num(i.pos,2));return[p[0],p[1]]}}
  if(i.k==='rail'){const p=C.pt(i,(i.len||0)/2);return[p[0],p[1]]}
@@ -758,6 +790,7 @@ function ctr(i){if(!i)return[0,0];
  if(i.k==='src'){const b=I(i.on);if(b&&b.gp){const p=C.pt(b,0);return[p[0],p[1]]}return[0,0]}
  if(i.k==='pick'){const b=I(i.on);if(b&&b.gp){const p=C.pt(b,num(i.at,0));return[p[0],p[1]]}return[0,0]}
  if(i.k==='tst'){const b=I(i.on);if(b&&b.gp){const p=C.pt(b,num(i.at,0));return[p[0],p[1]]}return[0,0]}
+ if(i.k==='gate'){const b=I(i.on);if(b&&b.gp){const p=C.pt(b,num(i.at,0)+(i.type==='buf'?num(i.len,6)/2:0));return[p[0],p[1]]}return[0,0]}
  if(i.k==='dial'&&sim){return dialCell(i,Math.max(2,Math.round(num(i.n,6)))-1)}
  return[num(i.x,0),num(i.y,0)]}
 /* ---------- examples ---------- */
@@ -803,10 +836,21 @@ it.push({id:'exit',k:'belt',name:'Exit conveyor',pts:[[10,38],[70,38]],v:45,w:9,
 it.push({id:'band',k:'zone',name:'Strapper',x:74,y:38,n:3,ts:16,v:45,L:8,out:''});
 return{target:22,items:it}}
 /* ---------- toolbox ---------- */
-const TOOLS=[['belt','Conveyor','<path d="M3 12h30M3 8h30M3 16h30"/>'],['src','Source','<path d="M4 12h20M20 7l6 5-6 5"/><circle cx="8" cy="12" r="3"/>'],['stn','Machine','<rect x="9" y="4" width="18" height="16" rx="3"/>'],['zone','Strapper','<rect x="6" y="5" width="24" height="14" rx="3"/><path d="M14 5v14M22 5v14"/>'],['dial','Index table','<circle cx="18" cy="12" r="9"/><circle cx="18" cy="3" r="1.5"/><circle cx="27" cy="12" r="1.5"/>'],['robot','Robot','<circle cx="12" cy="16" r="4"/><path d="M12 16l10-9"/>'],['pick','Gantry','<path d="M18 2v20M8 12h20"/><rect x="14" y="9" width="8" height="6"/>'],['stack','Stack','<rect x="9" y="14" width="18" height="4"/><rect x="9" y="9" width="18" height="4"/><rect x="9" y="4" width="18" height="4"/>'],['track','Mover / async loop','<rect x="4" y="5" width="28" height="14" rx="7"/>'],['bin','Bin','<path d="M8 6h20l-3 14H11z"/>'],['tst','Loop station','<rect x="4" y="5" width="28" height="14" rx="7"/><rect x="14" y="2" width="8" height="6"/>'],['rail','Linear rail','<path d="M3 12h30"/><rect x="13" y="7" width="10" height="10" rx="2"/>']];
+const TOOLS=[['belt','Conveyor','<path d="M3 12h30M3 8h30M3 16h30"/>'],['src','Source','<path d="M4 12h20M20 7l6 5-6 5"/><circle cx="8" cy="12" r="3"/>'],['stn','Machine','<rect x="9" y="4" width="18" height="16" rx="3"/>'],['zone','Strapper','<rect x="6" y="5" width="24" height="14" rx="3"/><path d="M14 5v14M22 5v14"/>'],['dial','Index table','<circle cx="18" cy="12" r="9"/><circle cx="18" cy="3" r="1.5"/><circle cx="27" cy="12" r="1.5"/>'],['robot','Robot','<circle cx="12" cy="16" r="4"/><path d="M12 16l10-9"/>'],['pick','Gantry','<path d="M18 2v20M8 12h20"/><rect x="14" y="9" width="8" height="6"/>'],['stack','Stack','<rect x="9" y="14" width="18" height="4"/><rect x="9" y="9" width="18" height="4"/><rect x="9" y="4" width="18" height="4"/>'],['track','Mover / async loop','<rect x="4" y="5" width="28" height="14" rx="7"/>'],['bin','Bin','<path d="M8 6h20l-3 14H11z"/>'],['tst','Loop station','<rect x="4" y="5" width="28" height="14" rx="7"/><rect x="14" y="2" width="8" height="6"/>'],['rail','Linear rail','<path d="M3 12h30"/><rect x="13" y="7" width="10" height="10" rx="2"/>'],['nest','Part nest','<rect x="5" y="6" width="26" height="12" rx="2"/><rect x="8" y="9" width="5" height="6"/><rect x="15.5" y="9" width="5" height="6"/><rect x="23" y="9" width="5" height="6"/>'],['gate','Stop / buffer','<path d="M3 15h30M3 9h30"/><path d="M22 3v18" stroke-width="3"/>']];
 (function(){const t=$('tools');t.innerHTML='<h6>Connect</h6><button class="tool" id="toolLink"><svg viewBox="0 0 36 24"><circle cx="7" cy="12" r="4"/><circle cx="29" cy="12" r="4"/><path d="M11 12h14M21 8l4 4-4 4"/></svg>Link</button><button class="tool" id="toolWiz" style="border-color:var(--acc)"><svg viewBox="0 0 36 24"><path d="M18 5v14M11 12h14"/></svg>Add a step</button><h6>Add</h6>';TOOLS.forEach(([k,n,svg])=>{const b=document.createElement('button');b.className='tool addtool';b.innerHTML='<svg viewBox="0 0 36 24">'+svg+'</svg>'+n;b.onclick=()=>addItem(k);t.appendChild(b)});{const m=document.createElement('button');m.className='tool';m.id='toolMore';m.innerHTML='<svg viewBox="0 0 36 24"><path d="M8 12h20M18 4v16"/></svg>Add piece';m.onclick=()=>{const g=$('toolGrid');g.innerHTML='';TOOLS.forEach(([k,n,svg])=>{const b=document.createElement('button');b.className='tool';b.innerHTML='<svg viewBox="0 0 36 24">'+svg+'</svg>'+n;b.onclick=()=>{closeM();addItem(k)};g.appendChild(b)});openM('mTools')};t.insertBefore(m,t.children[3])}$('toolLink').onclick=()=>{linkMode=!linkMode;linkFrom=null;$('toolLink').classList.toggle('on',linkMode);if(linkMode)say('Tap the unit parts come FROM, then the unit they go TO.')}})();
 function viewCenter(){return[r1((cv.clientWidth/2-V.ox)/V.s),r1((cv.clientHeight/2-V.oy)/V.s)]}
 
+function gatesOf(b){return scene.items.filter(i=>i.k==='gate'&&i.on===b.id).sort((x,y)=>num(x.at,0)-num(y.at,0))}
+function gateEnd(g){return num(g.at,0)+(g.type==='buf'?num(g.len,6):0)}
+function newGate(b,type){const L=b.len||40,G=gatesOf(b),ln=type==='buf'?Math.min(12,Math.max(3,L/4)):0;let pts=[0].concat(G.map(g=>gateEnd(g)),[L]).sort((p,q)=>p-q),best=-1,a=L/2;for(let j=0;j+1<pts.length;j++){const gap=pts[j+1]-pts[j];if(gap>best){best=gap;a=pts[j]+(type==='buf'?Math.max(0,(gap-ln)/2):gap/2)}}
+ const o={id:newId('gate'),k:'gate',name:type==='esc'?'Escapement':type==='buf'?'Buffer zone':'Stop',on:b.id,at:r1(Math.max(0,Math.min(L-ln,a))),type};
+ if(type==='stop'){o.t=2;o.asm=['t']}else if(type==='esc'){o.t=3;o.n=1;o.asm=['t']}else{o.len=r1(ln);o.n=1}return o}
+function addGate(b,type){push();const o=newGate(b,type);scene.items.push(o);sel=[o.id];changed(true);tab='set';render()}
+function gateHtml(b){const G=gatesOf(b);let h='<div class="fld"><label>Stops, escapements and buffer zones ('+G.length+')</label>';
+ if(!G.length)h+='<small>Parts ride straight through. Add one to make parts wait, pace them out, or let them pile up.</small>';
+ G.forEach(g=>{const T={stop:'Stop',esc:'Escapement',buf:'Buffer zone'}[g.type]||'Stop';h+='<div class="row" style="justify-content:space-between;margin:4px 0"><span style="flex:1;cursor:pointer" data-gsel="'+g.id+'">'+esc(g.name||T)+' <span style="color:var(--dim)">'+T.toLowerCase()+' at '+r1(num(g.at,0))+' ft</span></span><button class="btn" data-gdel="'+g.id+'" style="padding:2px 8px">&times;</button></div>'});
+ h+='<div class="actions"><button class="btn" data-gadd="stop">+ Stop</button><button class="btn" data-gadd="esc">+ Escapement</button><button class="btn" data-gadd="buf">+ Buffer zone</button></div><small>Stop: each part waits there for a set time. Escapement: lets one part out every so many seconds. Buffer zone: a stretch where parts can pile up. You can also drag them along the conveyor.</small></div>';return h}
+function gateBind(b,p){b.querySelectorAll('[data-gadd]').forEach(e=>e.onclick=()=>addGate(p,e.dataset.gadd));b.querySelectorAll('[data-gsel]').forEach(e=>e.onclick=()=>{sel=[e.dataset.gsel];tab='set';render()});b.querySelectorAll('[data-gdel]').forEach(e=>e.onclick=()=>{push();scene.items=scene.items.filter(i=>i.id!==e.dataset.gdel);changed(true);renderSet($('sbody'));render()})}
 function stopsOf(t){return scene.items.filter(i=>i.k==='tst'&&i.on===t.id).sort((x,y)=>num(x.at,0)-num(y.at,0))}
 function gapMid(t){const S=stopsOf(t),L=t.len||40;if(!S.length)return L/2;let best=-1,at=0;S.forEach((s,j)=>{const a=num(s.at,0),b=j+1<S.length?num(S[j+1].at,0):num(S[0].at,0)+L,g=b-a;if(g>best){best=g;at=(a+g/2)%L}});return at}
 function loopAsk(){$('loopN').value=5;openM('mLoop');setTimeout(()=>$('loopN').select(),50)}
@@ -846,6 +890,8 @@ function addItem(k){if(k==='track')return loopAsk();push();const[cx,cy]=viewCent
  else if(k==='bin')o={id,k,name:'Bin',x:cx,y:cy};
  else if(k==='rail')o={id,k,name:'Linear rail',pts:[[cx-DEF.railLen/2,cy],[cx+DEF.railLen/2,cy]],v:DEF.railV,vu:DEF.railVu,a:DEF.railA,au:DEF.railAu,asm:['v','a']};
  else if(k==='tst'){if(!tracks.length)return say('Add a mover loop first. Stops sit on the loop.');const cur=sel.length===1&&I(sel[0])&&I(sel[0]).k==='track'?I(sel[0]):tracks[0];o={id,k,name:'Station '+(stopsOf(cur).length+1),on:cur.id,at:r1(gapMid(cur)),role:'process',t:DEF.machT,heads:1,op:'',asm:['t']}}
+ else if(k==='nest')o={id,k,name:'Part nest',x:cx,y:cy,cap:4,start:0};
+ else if(k==='gate'){const cur=sel.length===1&&I(sel[0])&&I(sel[0]).k==='belt'?I(sel[0]):sel.length===1&&I(sel[0])&&I(sel[0]).k==='gate'?I(I(sel[0]).on):belts[belts.length-1];if(!cur)return say('Add a conveyor first. Stops, escapements and buffer zones sit on a conveyor.');o=newGate(cur,'stop');o.id=id}
  scene.items.push(o);sel=[id];changed(true);tab='set';render()}
 function nmOf(i){return (i&&(i.name||KIND[i.k]))||''}
 function connect(a,b){const A=I(a),B=I(b);if(!A||!B)return;const U=['stn','zone','dial'];
@@ -857,7 +903,7 @@ function say(m){err=m;$('vtext').innerHTML='<b>'+esc(m)+'</b>';setTimeout(()=>{e
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 /* ---------- settings fields ---------- */
 const R={ // ref option kinds
- belts:['belt'],dest:['belt','stn','zone','dial','bin'],stk:['stack'],outs:['belt','bin'],from:['belt','stn','zone','dial'],to:['stn','zone','belt','stack','dial','bin'],trk:['track'],rails:['rail']};
+ belts:['belt'],dest:['belt','stn','zone','dial','bin'],stk:['stack'],outs:['belt','bin'],from:['belt','stn','zone','dial','nest'],to:['stn','zone','belt','stack','dial','bin','nest'],trk:['track'],rails:['rail']};
 const F={
 belt:[['name','Name','text'],['v','Speed','num','ft/min','How fast parts ride on it.'],['w','Width','num','ft'],['to','Parts go to','ref','dest','Where parts end up when they reach the end. Leave empty for the end of the line.'],['cr','Rounded corners (radius)','num','ft','Only matters once the conveyor has bends. 0 keeps sharp corners.']],
 src:[['on','Sits on conveyor','ref','belts'],['mode','How do parts arrive?','choice',[['line','A steady line, evenly spaced'],['rate','At a set number per minute']]],['rate','Parts per minute','num','/min','Only used for "set number per minute".','rate'],['pitch','Space from front of one part to front of next','num','ft','Part length plus the gap. The belt speed then sets the pace.','line'],['l','Part length','num','ft'],['pw','Part width','num','ft'],['c','Parts side by side','num','','2 means each set is two parts across.']],
@@ -869,6 +915,8 @@ pick:[['name','Name','text'],['on','Picks from conveyor','ref','belts'],['at','P
 stack:[['name','Name','text'],['n','Layers per stack','num','','Stack height = layers x thickness.'],['rel','When a stack is full','choice',[['alone','It leaves on its own'],['together','Wait, then all stacks leave together']]],['exd','Exit direction','choice',[['d','Down'],['u','Up'],['l','Left'],['r','Right']]],['exl','Exit lane length','num','ft'],['exv','Exit speed','num','ft/min'],['bl','Bundle length','num','ft'],['bw','Bundle width','num','ft'],['clr','Must move this far before the next stack drops','num','ft'],['out','Exit lane joins','ref','outs']],
 rail:[['name','Name','text'],['v','Max speed','num','','From the rail data sheet.'],['vu','Speed unit','choice',[['m/s','m/s'],['ft/s','ft/s'],['in/s','in/s'],['mm/s','mm/s']]],['a','Acceleration','num','','Same for stopping.'],['au','Acceleration unit','choice',[['m/s2','m/s\u00b2'],['ft/s2','ft/s\u00b2'],['in/s2','in/s\u00b2'],['mm/s2','mm/s\u00b2'],['g','g']]]],
 bin:[['name','Name','text']],
+nest:[['name','Name','text'],['cap','Number of parts it holds','num','','A robot can drop parts here until it is full, and another robot can pick them up. Full means the dropping robot waits.'],['start','Parts in it at the start','num','','Leave 0 if a robot fills it.']],
+gate:[['name','Name','text'],['on','On conveyor','ref','belts'],['type','What is it?','choice',[['stop','Stop: each part waits, then goes'],['esc','Escapement: lets parts out at a set pace'],['buf','Buffer zone: parts can pile up here']]],['at','Position along conveyor','num','ft','Where the stop or escapement is, or where the buffer zone starts. Or drag it on the drawing.'],['t','Wait time per part','num','s','Time the part is held. The next part then needs a moment to move up, so the real pace is a little slower.','gstop'],['t','Release every','num','s','One release (or burst) every this many seconds.','gesc'],['n','Parts per release','num','','1 lets one part out at a time. 2 lets two out together.','gesc'],['len','Length of the buffer zone','num','ft','Parts can wait anywhere along it. The results show how many fit.','gbuf'],['n','Hold until this many have gathered','num','','1 means parts are never held. 5 holds them until five have gathered, then lets all five go.','gbuf']],
 track:[['name','Name','text'],['movers','Movers or pallets on the loop','num','','More carriers means more parts in flight.'],['v','Carrier speed','num','ft/min'],['ml','Carrier length','num','ft'],['mw','Carrier width','num','ft'],['pp','Parts per carrier','num',''],['siding','Can others pass a stopped carrier?','choice',[['1','Yes: each one only stops where it needs work'],['0','No, they queue behind it (like a fixed conveyor)']]],['cr','Rounded corners (radius)','num','ft','0 keeps sharp corners. Larger bends the path smoothly.']],
 tst:[['name','Name','text'],['on','On loop','ref','trk'],['at','Position along loop','num','ft','Or drag the stop on the drawing.'],['role','What happens here?','choice',[['load','Parts are loaded'],['process','Work is done'],['unload','Parts leave']]],['t','Time at stop','num','s'],['heads','Stop positions','num','','Movers that can work here at once.'],['op','Operation name','text','','Stops with the same name are the same step. Movers use any free one.'],['rate','Load at most','num','/min','0 means as fast as possible.','load']]};
 function refOpts(kinds,self,key){const o=[['',/^j\d[ft]$/.test(key||'')||key==='rail'?'(none)':'(nothing: parts leave the machine here)']];scene.items.forEach(i=>{if(i.id!==self&&kinds.includes(i.k))o.push([i.id,(i.name||KIND[i.k])+' ('+i.id+')'])});
@@ -878,7 +926,7 @@ function robotFields(p){const f=[['name','Name','text'],['rail','Rides on a line
  for(let k=1;k<=Math.min(8,n+1);k++){f.push(['j'+k+'f','Trip '+k+': take from','ref','from'],['j'+k+'t','Trip '+k+': put on','ref','to'],['j'+k+'p','Trip '+k+': pick time','num','s','','rail'],['j'+k+'l','Trip '+k+': place time','num','s','','rail'],['j'+k+'c','Trip '+k+': time','num','s','Move, place and return.','fixed'],['j'+k+'n','Trip '+k+': parts per move','num','','Picks this many parts one by one, then moves them together.'])}
  return f}
 function fieldsFor(p){if(p.k==='robot')return robotFields(p);const b=(F[p.k]||[]).slice();
- if(['stn','zone','dial','bin','stack'].includes(p.k))b.push(['rpos','Where a rail robot reaches it','num','ft along rail','Blank uses where it is drawn. Type a number to lock it, so moving the drawing never changes timing.','hasrail']);
+ if(['stn','zone','dial','bin','stack','nest'].includes(p.k))b.push(['rpos','Where a rail robot reaches it','num','ft along rail','Blank uses where it is drawn. Type a number to lock it, so moving the drawing never changes timing.','hasrail']);
  if(p.k==='belt')b.push(['rps','Rail robot picks from it at','num','ft along rail','Blank uses where it is drawn.','hasrail'],['rpd','Rail robot drops on it at','num','ft along rail','Blank uses where it is drawn.','hasrail']);
  if(ROTK.includes(p.k))b.push(['ang','Turned by','num','degrees','Drag the round handle above it, or type an angle. Drawing only: timing is not affected.']);
  if(isFinalUnit(p))b.push(['exa','Where finished parts leave: direction','num','degrees','0 is right, 90 down, 180 left, 270 up. Or drag the OUT arrow around the unit. Drawing only, timing is not affected.']);
@@ -891,7 +939,9 @@ function renderSide(){const b=$('sbody');$('tRes').className=tab==='res'?'on':''
 function renderRes(b){const a=ana;if(!a){b.innerHTML='<div class="card">Working it out...</div>';return}
  let h='';const need=a.required;
  h+='<div class="big"><div><b>'+fmt(a.achieved)+'</b><span>parts/min it makes'+(a.needsSat?' at full speed':'')+'</span></div><div><b>'+(need>0?fmt(need):'-')+'</b><span>parts/min you need</span></div></div>';
- const ref=a.needsSat?a.utilCap:a.util;const rows=scene.items.filter(i=>ref[i.id]&&['stn','zone','dial','robot','pick','tst'].includes(i.k)).sort((x,y)=>ref[y.id].util-ref[x.id].util);
+ const ref=a.needsSat?a.utilCap:a.util;const rows=scene.items.filter(i=>ref[i.id]&&BNK(i)).sort((x,y)=>ref[y.id].util-ref[x.id].util);
+ const bufs=scene.items.filter(i=>(i.k==='nest'||i.k==='gate'&&i.type==='buf')&&ref[i.id]&&ref[i.id].buf);
+ if(bufs.length){h+='<div class="card"><h4>Nests and buffer zones</h4>'+bufs.map(i=>{const q=ref[i.id].buf,pc=Math.round(q.full*100);return '<div class="sug"><b>'+esc(i.name||KIND[i.k])+'</b>: holds up to '+q.cap+' part'+(q.cap===1?'':'s')+'. Fullest it got: '+q.peak+'. Average: '+r1(q.avg)+'.'+(pc>=5?' It was completely full '+pc+'% of the time, so whatever feeds it had to wait.':q.peak>=q.cap?' It filled up at times.':' It never filled.')+'</div>'}).join('')+'</div>'}
  if(rows.length){h+='<div class="card"><h4>How busy is each piece</h4><div class="lg"><span><i style="background:var(--ok)"></i>Working</span><span><i style="background:var(--bad)"></i>Blocked</span><span><i style="background:#3b3e44"></i>Waiting for parts</span></div>';
   rows.forEach(i=>{const u=ref[i.id];h+='<div class="ub" data-id="'+i.id+'"><div class="t"><span>'+esc(i.name||KIND[i.k])+(i.id===a.bottleneck&&a.status!=='ok'?' <span class="pill '+a.status+'">limit</span>':'')+'</span><span>'+Math.round(u.util*100)+'%</span></div><div class="bar"><i style="width:'+u.util*100+'%;background:var(--ok)"></i><i style="width:'+u.block*100+'%;background:var(--bad)"></i><i style="width:'+u.starve*100+'%;background:#3b3e44"></i></div></div>'});h+='</div>'}
  if(a.suggestions.length){h+='<div class="card"><h4>What to change</h4>'+a.suggestions.map(s=>'<div class="sug">'+esc(s)+'</div>').join('')+'</div>'}
@@ -909,7 +959,7 @@ function renderSet(b){const p=I(sel[sel.length-1]);if(!p){b.innerHTML='<div clas
  let h='<div class="card"><h4>'+esc(KIND[p.k])+(sel.length>1?' ('+sel.length+' selected)':'')+(p.grp?' · Group '+esc(p.grp):'')+'</h4>';
  if(sel.length>1||p.grp)h+='<div style="color:var(--dim);font-size:13px;margin-bottom:8px">Changes apply to everything selected'+(p.grp?' and to every piece in Group '+esc(p.grp):'')+'.</div>';
  fieldsFor(p).forEach(f=>{const[key,label,type,x,help,when]=f;
-  if(when==='path'&&!(p.k==='dial'&&PSH.includes(p.shape)))return;if(when==='custom'&&p.shape!=='path')return;if(when==='rate'&&p.mode!=='rate')return;if(when==='line'&&p.mode==='rate')return;if(when==='rail'&&!p.rail)return;if(when==='fixed'&&p.rail)return;if(when==='hasrail'&&!scene.items.some(i=>i.k==='rail'))return;
+  if(when==='path'&&!(p.k==='dial'&&PSH.includes(p.shape)))return;if(when==='custom'&&p.shape!=='path')return;if(when==='rate'&&p.mode!=='rate')return;if(when==='line'&&p.mode==='rate')return;if(when==='rail'&&!p.rail)return;if(when==='fixed'&&p.rail)return;if(when==='hasrail'&&!scene.items.some(i=>i.k==='rail'))return;if(when==='gstop'&&(p.type==='esc'||p.type==='buf')||when==='gesc'&&p.type!=='esc'||when==='gbuf'&&p.type!=='buf')return;
   let ctl,unit='';const val=p[key];
   if(type==='num'){const ph=/^j\d[pl]$/.test(key)?'1':/^j\dc$/.test(key)?'5':/^j\dn$/.test(key)?'1':'';const v0=key==='_len'?r1(p.len||0):val;ctl='<input data-k="'+key+'" type="number" step="any" inputmode="decimal" placeholder="'+ph+'" value="'+(v0==null?'':v0)+'">';unit=x}
   else if(type==='text'){ctl='<input data-k="'+key+'" type="text" value="'+esc(val)+'">'}
@@ -917,11 +967,11 @@ function renderSet(b){const p=I(sel[sel.length-1]);if(!p){b.innerHTML='<div clas
   else if(type==='ref'){ctl='<select data-k="'+key+'">'+refOpts(R[x],p.id,key).map(o=>'<option value="'+esc(o[0])+'"'+((val||'')===o[0]?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>'}
   const hp=(type==='num'||type==='text')&&when==='plain'?'':'';
   h+='<div class="fld"><label>'+esc(label)+((p.asm||[]).includes(key)?' <span class="pill tight" title="A starting value. Change it to your real number.">assumed</span>':'')+'</label><div class="row">'+ctl+(unit?'<span class="u">'+esc(unit)+'</span>':'')+'</div>'+(help&&typeof help==='string'&&help.length?'<small>'+esc(help)+'</small>':'')+'</div>'});
- if(sel.length===1&&p.k==='track')h+=loopHtml(p);if(sel.length===1&&(p.k==='belt'||p.k==='track'||isPathDial(p)))h+=ptHtml(p);
+ if(sel.length===1&&p.k==='belt')h+=gateHtml(p);if(sel.length===1&&p.k==='gate'&&I(p.on))h+=gateHtml(I(p.on));if(sel.length===1&&p.k==='track')h+=loopHtml(p);if(sel.length===1&&(p.k==='belt'||p.k==='track'||isPathDial(p)))h+=ptHtml(p);
  h+='<div class="actions"><button class="btn pri" id="aWiz" style="flex-basis:100%">Add a step from here</button><button class="btn" id="aRot">Rotate 90°</button><button class="btn" id="aRL" title="Turn 15 degrees counter-clockwise ( [ )">&#8634; 15°</button><button class="btn" id="aRR" title="Turn 15 degrees clockwise ( ] )">&#8635; 15°</button><button class="btn" id="aDup">Copy</button><button class="btn" id="aSim">Select similar</button><button class="btn" id="aGrp">'+(p.grp?'Ungroup':'Group selected')+'</button><button class="btn" id="aDel" style="color:var(--bad)">Delete</button></div></div>';
  b.innerHTML=h;
- b.querySelectorAll('[data-k]').forEach(el=>{const key=el.dataset.k;const h=()=>{if(!editing){push();editing=true}let v=el.value;const f=fieldsFor(p).find(x=>x[0]===key);if(f&&f[2]==='num')v=v===''?'':+v;if(key==='_len'){const rl=I(sel[sel.length-1]);if(rl&&rl.pts&&v>0){const q=rl.pts[0],w=rl.pts[rl.pts.length-1],L=Math.hypot(w[0]-q[0],w[1]-q[1])||1;rl.pts[rl.pts.length-1]=[r1(q[0]+(w[0]-q[0])/L*v),r1(q[1]+(w[1]-q[1])/L*v)]}changed(false);return}if(key==='siding')v=+v;applyField(key,v);if(key==='shape'){const t=I(sel[sel.length-1]);scene.items.forEach(q=>{if(q.k==='dial'&&(sel.includes(q.id)||t&&t.grp&&q.grp===t.grp))dialShape(q)});}changed(false);if(el.tagName==='SELECT'&&(key==='mode'||key==='shape'||key==='closed'||key==='role'||key==='rail'||/^j\d[ft]$/.test(key)))renderSet($('sbody'))};el.addEventListener(el.tagName==='SELECT'?'change':'input',h);el.addEventListener('blur',()=>{editing=false})});
- if(sel.length===1&&p.k==='track')loopBind(b,p);if(sel.length===1&&(p.k==='belt'||p.k==='track'||isPathDial(p))){$('aPtAdd').onclick=()=>addPt(p);$('aPtDel').onclick=()=>delPt(p)}
+ b.querySelectorAll('[data-k]').forEach(el=>{const key=el.dataset.k;const h=()=>{if(!editing){push();editing=true}let v=el.value;const f=fieldsFor(p).find(x=>x[0]===key);if(f&&f[2]==='num')v=v===''?'':+v;if(key==='_len'){const rl=I(sel[sel.length-1]);if(rl&&rl.pts&&v>0){const q=rl.pts[0],w=rl.pts[rl.pts.length-1],L=Math.hypot(w[0]-q[0],w[1]-q[1])||1;rl.pts[rl.pts.length-1]=[r1(q[0]+(w[0]-q[0])/L*v),r1(q[1]+(w[1]-q[1])/L*v)]}changed(false);return}if(key==='siding')v=+v;applyField(key,v);if(key==='shape'){const t=I(sel[sel.length-1]);scene.items.forEach(q=>{if(q.k==='dial'&&(sel.includes(q.id)||t&&t.grp&&q.grp===t.grp))dialShape(q)});}changed(false);if(el.tagName==='SELECT'&&(key==='mode'||key==='shape'||key==='closed'||key==='role'||key==='rail'||key==='type'||/^j\d[ft]$/.test(key)))renderSet($('sbody'))};el.addEventListener(el.tagName==='SELECT'?'change':'input',h);el.addEventListener('blur',()=>{editing=false})});
+ if(sel.length===1&&p.k==='belt')gateBind(b,p);if(sel.length===1&&p.k==='gate'&&I(p.on))gateBind(b,I(p.on));if(sel.length===1&&p.k==='track')loopBind(b,p);if(sel.length===1&&(p.k==='belt'||p.k==='track'||isPathDial(p))){$('aPtAdd').onclick=()=>addPt(p);$('aPtDel').onclick=()=>delPt(p)}
  $('aWiz').onclick=wizOpen;$('aRot').onclick=()=>rotate(true);$('aRL').onclick=()=>rotate(true,-15);$('aRR').onclick=()=>rotate(true,15);$('aDup').onclick=dup;$('aDel').onclick=del;$('aSim').onclick=()=>{sel=scene.items.filter(i=>i.k===p.k).map(i=>i.id);render()};
  $('aGrp').onclick=()=>{push();if(p.grp){sel.forEach(id=>{const i=I(id);if(i)delete i.grp});scene.items.forEach(i=>{if(i.grp===p.grp)delete i.grp})}else if(sel.length>1){let g='A';const used=new Set(scene.items.map(i=>i.grp));while(used.has(g))g=String.fromCharCode(g.charCodeAt(0)+1);sel.forEach(id=>I(id).grp=g)}else say('Pick two or more pieces first (Shift-click, or Select similar).');changed(false);render()}}
 function applyField(key,v){const p=I(sel[sel.length-1]);const t=new Set(sel);if(p.grp)scene.items.forEach(i=>{if(i.grp===p.grp)t.add(i.id)});
@@ -938,12 +988,12 @@ function rotCenter(its){let sx=0,sy=0,n=0;its.forEach(i=>{if(i.pts)i.pts.forEach
 function rotate(onlySel,deg){deg=deg==null?90:deg;const ids=onlySel&&sel.length?sel:scene.items.map(i=>i.id);const its=ids.map(I).filter(Boolean);if(!its.length)return;push();
  const c=rotCenter(its);if(!c)return;its.forEach(i=>rotApply(i,rotSnap(i),deg,c[0],c[1]));changed(true);render()}
 function selBox(){let b=null;sel.map(I).filter(Boolean).forEach(i=>{const q=bbox(i);b=b?[Math.min(b[0],q[0]),Math.min(b[1],q[1]),Math.max(b[2],q[2]),Math.max(b[3],q[3])]:q.slice()});return b}
-function rotHandle(){if(!sel.length||linkMode||dragging&&!(drag&&drag.mode==='rot'))return null;const its=sel.map(I).filter(i=>i&&i.k!=='src'&&i.k!=='pick'&&i.k!=='tst'&&i.k!=='robot'||i&&i.k==='robot'&&!i.rail);if(!its.length)return null;const b=selBox();if(!b)return null;return{x:(b[0]+b[2])/2,y:b[1]-5,bx:(b[0]+b[2])/2,by:b[1]}}
+function rotHandle(){if(!sel.length||linkMode||dragging&&!(drag&&drag.mode==='rot'))return null;const its=sel.map(I).filter(i=>i&&i.k!=='src'&&i.k!=='pick'&&i.k!=='tst'&&i.k!=='gate'&&i.k!=='robot'||i&&i.k==='robot'&&!i.rail);if(!its.length)return null;const b=selBox();if(!b)return null;return{x:(b[0]+b[2])/2,y:b[1]-5,bx:(b[0]+b[2])/2,by:b[1]}}
 function drawRotHandle(){const h=rotHandle();if(!h)return;ctx.beginPath();ctx.moveTo(h.bx,h.by);ctx.lineTo(h.x,h.y);ctx.strokeStyle='#59606a';ctx.lineWidth=1/V.s;ctx.stroke();ctx.beginPath();ctx.arc(h.x,h.y,1.5,0,7);ctx.fillStyle='#22262b';ctx.fill();ctx.strokeStyle=COL.acc;ctx.lineWidth=2/V.s;ctx.stroke();
  ctx.beginPath();ctx.arc(h.x,h.y,.7,-2.4,1.2);ctx.stroke();if(drag&&drag.mode==='rot')txtB(r1(drag.deg||0)+'\u00b0',h.x,h.y-3,11,COL.acc,'700')}
 function dup(){push();const ns=[];sel.forEach(id=>{const i=I(id);if(!i||i.k==='src'||i.k==='pick'&&false)return;const c=JSON.parse(JSON.stringify(i,(k,v)=>(k==='gp'||k==='sg'||k==='len')?undefined:v));c.id=newId(i.k);if(c.pts)c.pts=c.pts.map(p=>[r1(p[0]+4),r1(p[1]+4)]);else if(c.x!=null){c.x=r1(c.x+4);c.y=r1(c.y+4)}else if(c.at!=null)c.at=r1(c.at+4);delete c.grp;scene.items.push(c);ns.push(c.id)});sel=ns;changed(true);render()}
 function del(){if(!sel.length)return;push();const gone=new Set(sel);scene.items=scene.items.filter(i=>!gone.has(i.id));scene.items.forEach(i=>{Object.keys(i).forEach(k=>{if(typeof i[k]==='string'&&gone.has(i[k])&&k!=='id')i[k]=''})});
- scene.items=scene.items.filter(i=>!(i.k==='src'&&!I(i.on)||i.k==='pick'&&!I(i.on)||i.k==='tst'&&!I(i.on)));sel=[];changed(true);render()}
+ scene.items=scene.items.filter(i=>!(i.k==='src'&&!I(i.on)||i.k==='pick'&&!I(i.on)||i.k==='tst'&&!I(i.on)||i.k==='gate'&&!I(i.on)));sel=[];changed(true);render()}
 /* ---------- guided "Add a step" ---------- */
 let W=null;
 const UNITSV=UNITSV_,UNITSA=UNITSA_;
@@ -1005,25 +1055,27 @@ function wizApply(pv){if(!pv)push();const items=scene.items,fromIds=W.from.start
 
 /* ---------- summary page ---------- */
 function asmList(){const out=[];scene.items.forEach(i=>{(i.asm||[]).forEach(k=>{const f=fieldsFor(i).find(x=>x[0]===k);let v=i[k];if(v==null||v==='')return;const u=f&&f[2]==='num'?(f[3]||''):'';const unitKey={v:i.k==='rail'?i.vu:'',a:i.k==='rail'?i.au:''}[k];out.push((i.name||KIND[i.k])+': '+(f?f[1]:k)+' = '+v+(unitKey?' '+unitKey:u?' '+u:''))})});return out}
-function visFields(p){return fieldsFor(p).filter(f=>{const w=f[5];if(w==='rate'&&p.mode!=='rate')return false;if(w==='line'&&p.mode==='rate')return false;if(w==='rail'&&!p.rail)return false;if(w==='fixed'&&p.rail)return false;if(w==='hasrail'&&!scene.items.some(i=>i.k==='rail'))return false;return true})}
+function visFields(p){return fieldsFor(p).filter(f=>{const w=f[5];if(w==='rate'&&p.mode!=='rate')return false;if(w==='line'&&p.mode==='rate')return false;if(w==='rail'&&!p.rail)return false;if(w==='fixed'&&p.rail)return false;if(w==='hasrail'&&!scene.items.some(i=>i.k==='rail'))return false;if(w==='gstop'&&(p.type==='esc'||p.type==='buf')||w==='gesc'&&p.type!=='esc'||w==='gbuf'&&p.type!=='buf')return false;return true})}
 function refName(v){if(!v)return '';if(String(v).startsWith('G:'))return 'Group '+String(v).slice(2);const i=I(v);return i?nmOf(i):String(v)}
 function entVals(){const out=[];scene.items.forEach(i=>{const rows=[];visFields(i).forEach(f=>{const[k,l,t,x]=f;if(k==='name'||k==='_len')return;let v=i[k];if(v==null||v===''||v===false)return;let s;if(t==='num')s=v+(x?' '+x:'');else if(t==='choice'){const o=(x||[]).find(q=>String(q[0])===String(v));s=o?o[1]:String(v)}else if(t==='ref')s=refName(v);else s=String(v);rows.push([l,s,(i.asm||[]).includes(k)])});
   if(i.k==='rail'&&i.len)rows.unshift(['Length',r1(i.len)+' ft',false]);if(rows.length)out.push({n:(i.name||KIND[i.k])+' ('+KIND[i.k]+')',rows})});return out}
-function fullRate(i){if(i.k==='stn')return Math.max(1,num(i.heads,1))*60/Math.max(.01,num(i.t,1));
+function BNK(i){return ['stn','zone','dial','robot','pick','tst'].includes(i.k)||i.k==='gate'&&i.type!=='buf'}
+function fullRate(i){if(i.k==='gate'){const b=I(i.on),sr=scene.items.find(x=>x.k==='src'&&x.on===i.on),pl=sr?num(sr.l,1.5):1.5,v=b?num(b.v,0)/60:0;if(i.type==='esc')return num(i.t,0)>0?60*Math.max(1,Math.round(num(i.n,1)))/num(i.t,0):null;return v>0?60/(num(i.t,2)+(pl+.05)/v):null}
+if(i.k==='stn')return Math.max(1,num(i.heads,1))*60/Math.max(.01,num(i.t,1));
  if(i.k==='zone'){const c=num(i.n,0)*num(i.ts,0)+(num(i.v,0)>0?num(i.L,0)/(i.v/60):0);return c>0?60/c:null}
  if(i.k==='dial'){const sp=C.dialSpec(i),c=num(i.ix,0)+num(i.st,0)+sp.pr;return c>0?Math.max(1,num(i.pp,1))*60/c:null}return null}
 function pieceRates(){const a=ana;if(!a)return[];const ref=a.needsSat?a.utilCap:a.util;
- return scene.items.filter(i=>ref[i.id]&&['stn','zone','dial','robot','pick','tst'].includes(i.k)).map(i=>{const u=ref[i.id],full=fullRate(i);return{n:nmOf(i),full,now:full!=null?full*u.util:null,u}}).sort((x,y)=>y.u.util-x.u.util)}
+ return scene.items.filter(i=>ref[i.id]&&BNK(i)).map(i=>{const u=ref[i.id],full=fullRate(i);return{n:nmOf(i),full,now:full!=null?full*u.util:null,u}}).sort((x,y)=>y.u.util-x.u.util)}
 function sumSnapshot(){try{const s={s:V.s,ox:V.ox,oy:V.oy};fit();draw();let b=null;scene.items.forEach(i=>{const q=bbox(i);b=b?[Math.min(b[0],q[0]),Math.min(b[1],q[1]),Math.max(b[2],q[2]),Math.max(b[3],q[3])]:q.slice()});const d=size();let u;if(b){const m=60,x0=Math.max(0,(b[0]*V.s+V.ox-m)*d),y0=Math.max(0,(b[1]*V.s+V.oy-m)*d),x1=Math.min(cv.width,(b[2]*V.s+V.ox+m)*d),y1=Math.min(cv.height,(b[3]*V.s+V.oy+m)*d),w=Math.max(50,x1-x0),h=Math.max(50,y1-y0),c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(cv,x0,y0,w,h,0,0,w,h);u=c.toDataURL('image/png')}else u=cv.toDataURL('image/png');V.s=s.s;V.ox=s.ox;V.oy=s.oy;draw();return u}catch(e){return ''}}
 function sumText(){const a=ana;if(!a)return '';const need=a.required,V2={ok:'Makes rate',tight:'Just makes rate',fail:'Does not make rate',info:'Rate not set'}[a.status],bn=I(a.bottleneck);
- const ref=a.needsSat?a.utilCap:a.util;const rows=scene.items.filter(i=>ref[i.id]&&['stn','zone','dial','robot','pick','tst'].includes(i.k)).sort((x,y)=>ref[y.id].util-ref[x.id].util).slice(0,8);
+ const ref=a.needsSat?a.utilCap:a.util;const rows=scene.items.filter(i=>ref[i.id]&&BNK(i)).sort((x,y)=>ref[y.id].util-ref[x.id].util).slice(0,8);
  const as=asmList();
  return (scene.title||'Machine concept')+' - CycleIQ concept summary ('+new Date().toLocaleDateString()+')\n'+V2+': makes '+fmt(a.achieved)+' parts/min'+(need>0?', needs '+fmt(need)+' parts/min':'')+'.\n'+(bn?'Limiting piece: '+nmOf(bn)+'.\n':'')+
   (rows.length?'\nPiece rates (parts/min handled now, could do at full speed, % working):\n'+pieceRates().slice(0,12).map(r=>'- '+r.n+(r.now!=null?': '+fmt(r.now)+' now, up to '+fmt(r.full):':')+', '+Math.round(r.u.util*100)+'% working').join('\n')+'\n':'')+(a.suggestions.length?'\nWhat to change:\n'+a.suggestions.map(s=>'- '+s).join('\n')+'\n':'')+
   '\nEntered values:\n'+entVals().map(g=>g.n+': '+g.rows.map(r=>r[0]+' '+r[1]+(r[2]?' (assumed)':'')).join('; ')).join('\n')+'\n'+
   (as.length?'\nAssumed values ('+as.length+', replace with real numbers):\n'+as.map(s=>'- '+s).join('\n')+'\n':'\nNo assumed values.\n')+'\nConcept estimate from entered times and speeds. Not measured on a real machine.'}
 function sumOpen(){const a=ana;if(!a){say('Add a machine first.');return}const need=a.required,bn=I(a.bottleneck),ref=a.needsSat?a.utilCap:a.util,as=asmList();
- const rows=scene.items.filter(i=>ref[i.id]&&['stn','zone','dial','robot','pick','tst'].includes(i.k)).sort((x,y)=>ref[y.id].util-ref[x.id].util).slice(0,8);
+ const rows=scene.items.filter(i=>ref[i.id]&&BNK(i)).sort((x,y)=>ref[y.id].util-ref[x.id].util).slice(0,8);
  const vb={ok:'YES',tight:'TIGHT',fail:'NO',info:'SET RATE'}[a.status],img=sumSnapshot();
  let h='<div class="sum"><input class="ttl" id="sumTitle" placeholder="Name this concept" value="'+esc(scene.title||'')+'"><div class="meta">CycleIQ concept summary \u00b7 '+esc(new Date().toLocaleDateString())+'</div>'+
  '<div class="vrow"><span class="pill '+a.status+'" style="font-size:20px;padding:6px 16px">'+vb+'</span><div class="nums"><b>Makes '+fmt(a.achieved)+'</b> parts/min'+(need>0?' &nbsp;|&nbsp; Needs <b>'+fmt(need)+'</b> parts/min':'')+(bn&&a.status!=='info'?'<br><span style="color:var(--dim)">'+(a.status==='ok'?'Busiest piece: ':'Limiting piece: ')+esc(nmOf(bn))+'</span>':'')+'</div></div>'+(img?'<img alt="Machine layout" src="'+img+'">':'')+
@@ -1042,7 +1094,7 @@ $('bSum').onclick=sumOpen;
 /* ---------- alignment guides ---------- */
 let snapOn=true;try{snapOn=localStorage.getItem('cycleiq-snap')!=='0'}catch(e){}
 function snapAlign(b0,dx,dy){const T=7/V.s,mx=[b0[0]+dx,(b0[0]+b0[2])/2+dx,b0[2]+dx],my=[b0[1]+dy,(b0[1]+b0[3])/2+dy,b0[3]+dy];let bx=null,by=null;
- scene.items.forEach(i=>{if(sel.includes(i.id)||['src','pick','tst'].includes(i.k)||i.k==='robot'&&i.rail)return;const b=bbox(i),tx=[b[0],(b[0]+b[2])/2,b[2]],ty=[b[1],(b[1]+b[3])/2,b[3]];
+ scene.items.forEach(i=>{if(sel.includes(i.id)||['src','pick','tst','gate'].includes(i.k)||i.k==='robot'&&i.rail)return;const b=bbox(i),tx=[b[0],(b[0]+b[2])/2,b[2]],ty=[b[1],(b[1]+b[3])/2,b[3]];
   tx.forEach(t=>mx.forEach(m=>{const d=t-m;if(Math.abs(d)<T&&(!bx||Math.abs(d)<Math.abs(bx.d)))bx={d,t}}));ty.forEach(t=>my.forEach(m=>{const d=t-m;if(Math.abs(d)<T&&(!by||Math.abs(d)<Math.abs(by.d)))by={d,t}}))});
  const g=[];if(bx){dx+=bx.d;g.push({x:bx.t})}if(by){dy+=by.d;g.push({y:by.t})}return{dx,dy,guides:g}}
 function drawGuides(x0,y0,W,H){if(!drag||!drag.guides||!drag.guides.length)return;ctx.save();ctx.setLineDash([.7,.7]);ctx.strokeStyle=COL.acc;ctx.lineWidth=1.2/V.s;drag.guides.forEach(g=>{ctx.beginPath();if(g.x!=null){ctx.moveTo(g.x,y0);ctx.lineTo(g.x,y0+H)}else{ctx.moveTo(x0,g.y);ctx.lineTo(x0+W,g.y)}ctx.stroke()});ctx.restore()}
@@ -1148,6 +1200,19 @@ function drawStack(s){const q=sim&&sim.W.ST[s.id],x=s.x,y=s.y,A=num(s.ang,0)*Mat
  ctx.save();ctx.translate(x,y);ctx.rotate(A);ctx.translate(-x,-y);ctx.fillStyle=COL.box;rrect(x-3,y-3,6,6,.6);ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=2.5/V.s;ctx.stroke();
  ctx.fillStyle=f>=1?COL.bundle:'#7c7f86';ctx.fillRect(x-2.4,y+2.4-4.8*f,4.8,4.8*f);ctx.restore();
  txt(s.name||'Stack',x,y-sh-1.4,11,COL.txt);txt(q?q.lay+' / '+n:'0 / '+n,x,y,10.5,'#fff','center','700');if(q&&q.pend)txt('waiting to leave',x,y+4.6,9.5,COL.tight,'center','600')}
+function drawNest(n){const N=sim&&sim.W.N[n.id],cap=Math.max(1,Math.round(num(n.cap,4))),[w,h]=nestBox(n),x=n.x,y=n.y,c=Math.min(cap,6),held=N?N.p.length:Math.min(cap,Math.round(num(n.start,0))),full=held>=cap;
+ ctx.fillStyle=COL.box;rrect(x-w/2,y-h/2,w,h,.7);ctx.fill();ctx.strokeStyle=full?COL.tight:'#6b6f77';ctx.lineWidth=2/V.s;ctx.stroke();
+ for(let k=0;k<cap;k++){const cx=x-w/2+.6+(k%c)*2.3+.1,cy=y-h/2+1+Math.floor(k/c)*2.3+.1;ctx.fillStyle='#0c0d0f';rrect(cx,cy,2,2,.3);ctx.fill();if(k<held){ctx.fillStyle=COL.part;rrect(cx+.25,cy+.25,1.5,1.5,.2);ctx.fill()}}
+ txt(n.name||'Part nest',x,y-h/2-1.2,11,COL.txt);txt(held+' / '+cap+(full?' full':''),x,y+h/2+1.3,10,full?COL.tight:COL.dim,'center','600')}
+function drawGate(g){const b=I(g.on);if(!b||!b.gp)return;const sel1=sel.includes(g.id),Gs=sim&&sim.W.G[g.id],hw=(b.w||2)/2+1.1;
+ if(g.type==='buf'){const a=num(g.at,0),l=Math.max(.5,num(g.len,6)),e=Math.min(b.len,a+l),pts=[];for(let q=a;q<e;q+=1)pts.push(C.pt(b,q));pts.push(C.pt(b,e));
+  const lv=Gs?Gs.lvl:0,cap=Gs?Gs.cap:1,full=lv>=cap;ctx.lineJoin='round';ctx.lineCap='butt';ctx.beginPath();pts.forEach((p,j)=>j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.strokeStyle=full?'rgba(240,177,0,.38)':'rgba(120,150,255,.28)';ctx.lineWidth=(b.w||2)+1.6;ctx.stroke();
+  ctx.setLineDash([1.2,1.2]);ctx.strokeStyle=sel1?COL.acc:full?COL.tight:'#7a8ff0';ctx.lineWidth=1.6/V.s;ctx.stroke();ctx.setLineDash([]);
+  const m=C.pt(b,a+l/2);txt((g.name||'Buffer zone')+(Gs?' '+lv+' / '+cap:''),m[0],m[1]-hw-1.2,10,full?COL.tight:'#9db0ff','center','700');return}
+ const q=C.pt(b,num(g.at,0)),a=(q[2]+90)*Math.PI/180,ux=Math.cos(a),uy=Math.sin(a),hold=Gs&&Gs.hold,col=sel1?COL.acc:hold?COL.tight:g.type==='esc'?'#7be0a8':'#ff9d6b';
+ ctx.beginPath();ctx.moveTo(q[0]-ux*hw,q[1]-uy*hw);ctx.lineTo(q[0]+ux*hw,q[1]+uy*hw);ctx.strokeStyle=col;ctx.lineWidth=(g.type==='esc'?1.3:2)*1.1;ctx.lineCap='butt';ctx.stroke();
+ if(g.type==='esc'){ctx.beginPath();ctx.moveTo(q[0]-ux*hw*.7+(-uy)*.9,q[1]-uy*hw*.7+ux*.9);ctx.lineTo(q[0]+ux*hw*.7+(-uy)*.9,q[1]+uy*hw*.7+ux*.9);ctx.lineWidth=1.1;ctx.stroke()}
+ txt((g.name||(g.type==='esc'?'Escapement':'Stop'))+' '+(g.type==='esc'?(Math.max(1,Math.round(num(g.n,1)))>1?Math.round(num(g.n,1))+' per ':'every ')+r1(num(g.t,1))+' s':r1(num(g.t,2))+' s'),q[0],q[1]-hw-1.2,10,col,'center','700')}
 function drawSrc(s){const b=I(s.on);if(!b||!b.gp)return;const q=C.pt(b,0);ctx.save();ctx.translate(q[0],q[1]);ctx.rotate(q[2]*Math.PI/180);ctx.beginPath();ctx.moveTo(-2.2,-1.2);ctx.lineTo(0,0);ctx.lineTo(-2.2,1.2);ctx.closePath();ctx.fillStyle=COL.acc;ctx.fill();ctx.restore();
  txt(s.mode==='rate'?r1(num(s.rate,0))+'/min in':'Parts in',q[0]-(q[2]===0?3:0),q[1]-(b.w||2)/2-1.2,10,COL.acc,'center','600')}
 function drawTst(t){const b=I(t.on);if(!b||!b.gp)return;const q=C.pt(b,num(t.at,0));const col=t.role==='load'?COL.ok:t.role==='unload'?COL.tight:'#c9ccd1';
@@ -1161,7 +1226,7 @@ function srcPt(i){return i.k==='dial'?dialCell(i,Math.max(2,Math.round(num(i.n,6
 function dstPt(i){return i.k==='dial'?dialCell(i,0):i.k==='belt'?(i.gp?C.pt(i,0).slice(0,2):[0,0]):[i.x||0,i.y||0]}
 function drawFlows(){const FC='#6f747c';scene.items.forEach(r=>{if(r.k!=='robot')return;const rp=r.rail?ctr(r):[r.x,r.y];C.jobs(r).forEach(j=>{resolveSpec(j.f).forEach(s=>{const p=srcPt(s);arrow(p[0],p[1],rp[0],rp[1],FC,true)});resolveSpec(j.t).forEach(d=>{const p=dstPt(d);arrow(rp[0],rp[1],p[0],p[1],COL.acc,true)})})});
  scene.items.forEach(u=>{if((u.k==='stn'||u.k==='zone')&&u.out){const b=I(u.out);if(b&&b.k==='bin')arrow(u.x,u.y,b.x,b.y,'#6f747c',true)}})}
-function isFinalUnit(i){if(i.k==='src'||i.k==='bin'||i.k==='pick'||i.k==='tst'||i.k==='robot'||i.k==='stack'||i.k==='track'||i.k==='rail')return false;
+function isFinalUnit(i){if(i.k==='src'||i.k==='bin'||i.k==='pick'||i.k==='tst'||i.k==='gate'||i.k==='nest'||i.k==='robot'||i.k==='stack'||i.k==='track'||i.k==='rail')return false;
  const usedByRobot=scene.items.some(r=>r.k==='robot'&&C.jobs(r).some(j=>resolveSpec(j.f).includes(i)));if(usedByRobot)return false;
  if(i.k==='belt')return !i.to&&!scene.items.some(p=>p.k==='pick'&&p.on===i.id)&&!scene.items.some(b=>b.k==='stack'&&b.out===i.id&&false);
  return !i.out}
@@ -1183,10 +1248,10 @@ function draw(){const d=size();ctx.setTransform(d,0,0,d,0,0);ctx.fillStyle=COL.b
  drawFlows();
  scene.items.forEach(i=>{if(i.k==='belt'&&i.name&&i.gp){const q=C.pt(i,i.len*.5);txt(i.name,q[0],q[1]+(i.w||2)/2+1.6,10,COL.dim,'center','500')}if(i.k==='track'&&i.gp){{let sx=0,sy=0;i.pts.forEach(p=>{sx+=p[0];sy+=p[1]});txt(i.name||'Mover track',sx/i.pts.length,sy/i.pts.length,11,COL.dim)}}});
  scene.items.forEach(i=>{if(i.k==='src')drawSrc(i)});
- scene.items.forEach(i=>{if(i.k==='stack')drawStack(i);if(i.k==='bin')drawBin(i)});
+ scene.items.forEach(i=>{if(i.k==='stack')drawStack(i);if(i.k==='bin')drawBin(i);if(i.k==='nest')drawNest(i)});
  scene.items.forEach(i=>{if(i.k==='stn'||i.k==='zone')drawStn(i);else if(i.k==='dial')drawDial(i)});
  if(sim&&!dragging){const all=sim.ALL.concat(sim.LN);all.forEach(b=>{const L=sim.W.B[b.id];if(L&&b.gp)L.forEach(p=>drawPart(p,b))})}
- scene.items.forEach(i=>{if(i.k==='tst')drawTst(i)});
+ scene.items.forEach(i=>{if(i.k==='tst')drawTst(i);if(i.k==='gate')drawGate(i)});
  scene.items.forEach(i=>{if(i.k==='pick')drawPick(i)});
  scene.items.forEach(i=>{if(i.k==='robot')drawRobot(i)});
  scene.items.forEach(i=>{if(i.grp){const c=ctr(i),o=i.k==='dial'?dialR(i):3;if(i.k!=='dial'){const p=i.k==='belt'?C.pt(i,0):[c[0],c[1]];}}});
@@ -1202,14 +1267,14 @@ function draw(){const d=size();ctx.setTransform(d,0,0,d,0,0);ctx.fillStyle=COL.b
 function fmtT(t){const m=Math.floor(t/60),s=t-m*60;return m+':'+(s<10?'0':'')+s.toFixed(0)}
 function bbox(i){const b=bbox0(i);if(i.ang&&ROTK.includes(i.k)){const cx=(b[0]+b[2])/2,cy=(b[1]+b[3])/2,w=b[2]-b[0],h=b[3]-b[1],A=i.ang*Math.PI/180,hw=Math.abs(w/2*Math.cos(A))+Math.abs(h/2*Math.sin(A)),hh=Math.abs(w/2*Math.sin(A))+Math.abs(h/2*Math.cos(A));return[cx-hw,cy-hh,cx+hw,cy+hh]}return b}
 function bbox0(i){let x0,y0,x1,y1;if(i.pts){x0=1e9;y0=1e9;x1=-1e9;y1=-1e9;const w=i.k==='dial'?dialCR(i)+1.2:(i.w||2)/2+.5;i.pts.forEach(p=>{x0=Math.min(x0,p[0]-w);x1=Math.max(x1,p[0]+w);y0=Math.min(y0,p[1]-w);y1=Math.max(y1,p[1]+w)});return[x0,y0,x1,y1]}
- if(i.k==='stn'||i.k==='zone'){const[w,h]=boxOf(i);return[i.x-w/2-.4,i.y-h/2-.4,i.x+w/2+.4,i.y+h/2+.4]}
+ if(i.k==='stn'||i.k==='zone'||i.k==='nest'){const[w,h]=boxOf(i);return[i.x-w/2-.4,i.y-h/2-.4,i.x+w/2+.4,i.y+h/2+.4]}
  if(i.k==='dial'){if(i.shape==='line'){const w=num(i.n,6)*dialPitch(i)/2+dialCR(i)+.5,h=dialCR(i)+1.2;return[i.x-w,i.y-h,i.x+w,i.y+h]}const r=dialR(i)+dialCR(i)+.8;return[i.x-r,i.y-r,i.x+r,i.y+r]}
  if(i.k==='bin')return[i.x-3.4,i.y-2.6,i.x+3.4,i.y+2.6];
  if(i.k==='stack')return[i.x-3.4,i.y-3.4,i.x+3.4,i.y+3.4];if(i.k==='robot'){const c=i.rail?ctr(i):[i.x,i.y];return[c[0]-2.2,c[1]-2.2,c[0]+2.2,c[1]+2.2]}
  const c=ctr(i);return[c[0]-2.2,c[1]-2.2,c[0]+2.2,c[1]+2.2]}
 /* ---------- picking and dragging ---------- */
 function toW(e){const r=cv.getBoundingClientRect();return[(e.clientX-r.left-V.ox)/V.s,(e.clientY-r.top-V.oy)/V.s]}
-function hit(wx,wy){const pad=8*TP/V.s;const order=['pick','tst','robot','bin','stack','stn','zone','dial','src','belt','track','rail'];
+function hit(wx,wy){const pad=8*TP/V.s;const order=['pick','tst','gate','robot','nest','bin','stack','stn','zone','dial','src','belt','track','rail'];
  for(const k of order){const L=scene.items.filter(i=>i.k===k).reverse();for(const i of L){if(i.pts){const arc=i.gp&&C.near(i,wx,wy);const q=i.gp?C.pt(i,arc):[0,0];if(Math.hypot(q[0]-wx,q[1]-wy)<=(i.k==='dial'?dialCR(i)+.7:(i.w||2)/2)+pad)return i}else{const bb=bbox(i);if(wx>=bb[0]-pad/2&&wx<=bb[2]+pad/2&&wy>=bb[1]-pad/2&&wy<=bb[3]+pad/2)return i}}}return null}
 const ptrs=new Map();let drag=null,pinch=null;
 cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
@@ -1232,7 +1297,7 @@ cv.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(
  else if(drag.mode==='pt'){drag.it.pts[drag.i]=[r1(wx),r1(wy)];dragging=true;geoAll()}
  else if(drag.mode==='move'){let dx=wx-drag.wx,dy=wy-drag.wy;if(!drag.moved&&Math.hypot(dx,dy)*V.s<4)return;if(!drag.moved){push();drag.moved=true;dragging=true;drag.b0=selBox()}
   if(snapOn&&!e.altKey&&drag.b0){const g=snapAlign(drag.b0,dx,dy);dx=g.dx;dy=g.dy;drag.guides=g.guides}else drag.guides=null;
-  drag.st.forEach(s=>{const i=s.i;if(s.pts){i.pts=s.pts.map(p=>[r1(p[0]+dx),r1(p[1]+dy)])}else if(i.k==='robot'&&i.rail){const b=I(i.rail);if(b&&b.gp)i.pos=r1(C.near(b,wx,wy))}else if(i.k==='pick'||i.k==='tst'){const b=I(i.on);if(b&&b.gp)i.at=r1(C.near(b,wx,wy))}else if(i.x!=null){i.x=r1(s.x+dx);i.y=r1(s.y+dy)}});geoAll()}});
+  drag.st.forEach(s=>{const i=s.i;if(s.pts){i.pts=s.pts.map(p=>[r1(p[0]+dx),r1(p[1]+dy)])}else if(i.k==='robot'&&i.rail){const b=I(i.rail);if(b&&b.gp)i.pos=r1(C.near(b,wx,wy))}else if(i.k==='pick'||i.k==='tst'){const b=I(i.on);if(b&&b.gp)i.at=r1(C.near(b,wx,wy))}else if(i.k==='gate'){const b=I(i.on);if(b&&b.gp){const l=i.type==='buf'?num(i.len,6):0;i.at=r1(Math.max(0,Math.min(Math.max(0,b.len-l),C.near(b,wx,wy)-l/2)))}}else if(i.x!=null){i.x=r1(s.x+dx);i.y=r1(s.y+dy)}});geoAll()}});
 function endp(e){const tapSel=drag&&drag.mode==='move'&&!drag.moved&&e.type==='pointerup',tapEmpty=drag&&drag.mode==='pan'&&e.type==='pointerup'&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)<6;setTimeout(()=>{if(tapSel)showSel();else if(tapEmpty&&PH.matches)sideOpen(false)},0);ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(drag&&(drag.mode==='move'&&drag.moved||drag.mode==='pt'||drag.mode==='exit'||drag.mode==='rot')){dragging=false;changed(false);if(tab==='set')renderSide()}else dragging=false;if(!ptrs.size)drag=null}
 cv.addEventListener('dblclick',e=>{const[wx,wy]=toW(e),h=hit(wx,wy);if(h&&h.pts&&(h.k==='belt'||h.k==='track'||isPathDial(h))&&sel.length===1&&sel[0]===h.id)insertPtAt(h,wx,wy)});
 cv.addEventListener('pointerup',endp);cv.addEventListener('pointercancel',endp);
@@ -1341,7 +1406,7 @@ function cmpGet(){try{const x=JSON.parse(localStorage.getItem(CMPK)||'[]');retur
 function cmpSet(x){try{localStorage.setItem(CMPK,JSON.stringify(x));return true}catch(e){return false}}
 const OPTRES=new Map();
 function cmpAdd(name,sceneJson){const x=cmpGet();if(x.length>=6){$('cmpMsg').textContent='Six options is the most. Remove one first.';return false}x.push({id:newAppId(),name:name||('Option '+String.fromCharCode(65+x.length)),scene:sceneJson});cmpSet(x);return true}
-function optRes(o){if(OPTRES.has(o.id))return OPTRES.get(o.id);const sc=clean(JSON.parse(o.scene));sc.items.forEach(i=>{if(i.k==='track')i.loop=true});const an=C.analyze(sc,600),ref=an.needsSat?an.utilCap:an.util,rows=sc.items.filter(i=>ref[i.id]&&['stn','zone','dial','robot','pick','tst'].includes(i.k)).sort((x,y)=>ref[y.id].util-ref[x.id].util).slice(0,3).map(i=>[i.name||KIND[i.k],ref[i.id].util]),bn=an.bottleneck?sc.items.find(i=>i.id===an.bottleneck):null,r={rate:an.achieved,need:+sc.target||0,status:an.status,bn:bn?(bn.name||KIND[bn.k]):'',rows,sc};OPTRES.set(o.id,r);return r}
+function optRes(o){if(OPTRES.has(o.id))return OPTRES.get(o.id);const sc=clean(JSON.parse(o.scene));sc.items.forEach(i=>{if(i.k==='track')i.loop=true});const an=C.analyze(sc,600),ref=an.needsSat?an.utilCap:an.util,rows=sc.items.filter(i=>ref[i.id]&&BNK(i)).sort((x,y)=>ref[y.id].util-ref[x.id].util).slice(0,3).map(i=>[i.name||KIND[i.k],ref[i.id].util]),bn=an.bottleneck?sc.items.find(i=>i.id===an.bottleneck):null,r={rate:an.achieved,need:+sc.target||0,status:an.status,bn:bn?(bn.name||KIND[bn.k]):'',rows,sc};OPTRES.set(o.id,r);return r}
 const SKIPK=new Set(['gp','sg','len','loop','asm','x','y','pts','ang','rot','id','k']);
 function num0(v){return v===''||v==null||!Number.isFinite(+v)?0:+v}
 function fval(v,names){if(v===undefined||v===null||v==='')return'(blank)';return names[v]||String(v)}
@@ -1392,7 +1457,7 @@ function showSel(){if(!PH.matches||!sel.length)return;const i=I(sel[sel.length-1
 const OK=new Set(Object.keys(KIND));
 function clean(s){const seen=new Set(),items=[];(s.items||[]).forEach(i=>{if(!i||!OK.has(i.k))return;let id=String(i.id||newIdIn(i.k,seen));if(seen.has(id))id=newIdIn(i.k,seen);seen.add(id);const o=Object.assign({},i,{id});['gp','sg','len'].forEach(k=>delete o[k]);
  if(o.pts){o.pts=o.pts.filter(p=>Array.isArray(p)&&p.length>=2).map(p=>[+p[0]||0,+p[1]||0]);if(o.pts.length<2)return}
- else if(i.k!=='src'&&i.k!=='pick'&&i.k!=='tst'){o.x=+o.x||0;o.y=+o.y||0}
+ else if(i.k!=='src'&&i.k!=='pick'&&i.k!=='tst'&&i.k!=='gate'){o.x=+o.x||0;o.y=+o.y||0}
  items.push(o)});const r={target:+s.target||0,items};if(s.tu==='s'||s.tu==='hr')r.tu=s.tu;return r}
 function newIdIn(k,seen){let n=1;while(seen.has(k+n))n++;return k+n}
 const AI_URL=(window.CYCLEIQ_AI_URL||'').trim();
@@ -1408,6 +1473,8 @@ pick {k:"pick",name,on:beltId,at:ft along belt,dest:stackId,cyc:sec pick-to-pick
 stack {k:"stack",name,x,y,n:layers,rel:"alone"|"together",exd:"d"|"u"|"l"|"r",exl:exit lane ft,exv:ft/min,bl:bundle length,bw:width,clr:ft,out:beltId} (lane joins the belt in out)
 track {k:"track" (mover loop / asynchronous conveyor loop; carriers only stop at stations they need),name,pts:[[x,y],...] closed loop,cr:corner radius ft,v:ft/min,movers:count,ml,mw,pp:1,siding:1}
 tst {k:"tst",name,on:trackId,at:ft along loop,role:"load"|"process"|"unload",t:sec,heads:1,op:"name"} (every loop needs one load and one unload stop)
+nest {k:"nest",name,x,y,cap:<number of parts it holds>,start:<parts in it at the start, default 0>} a part nest: one robot job puts parts in it (j1t:"<nest id>") and another robot job takes them out (j1f:"<nest id>"). Use it to hand parts from one robot to another.
+gate {k:"gate",name,on:"<belt id>",at:<ft along the belt>,type:"stop"|"esc"|"buf",t:<seconds>,n,len} sits on a conveyor. stop: each part waits t seconds. esc (escapement): lets n parts out every t seconds. buf (buffer zone): len ft of conveyor starting at "at" where parts can pile up; n>1 holds parts until n have gathered, then releases them.
 bin {k:"bin",name,x,y} a place where finished parts end up. A dial or machine "out" may be a bin id.
 rail {k:"rail",name,pts:[[x,y],[x2,y2]],v,vu,a,au} a linear rail a robot can ride on. v is max speed, vu its unit (m/s, ft/s, in/s or mm/s), a is acceleration, au its unit (m/s2, ft/s2, in/s2, mm/s2 or g). Length comes from pts in feet. Put the rail alongside the machines it serves.
 Rail robot: {k:"robot",name,rail:"<rail id>",pos:<start ft along rail>,rw:<robot width ft, default 4>,j1f,j1t,j1p,j1l,j2f,j2t,j2p,j2l,...} up to 8 trips; p is pick seconds, l is place seconds, n is parts per move; travel time comes from the rail speed and acceleration. Several robots may share one rail and work independently. Give each machine a rail position with "rpos" (ft along the rail), a belt a robot picks from "rps", a belt it drops on "rpd". Only use numbers the user gave; leave out values they did not give.
