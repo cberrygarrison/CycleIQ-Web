@@ -1181,8 +1181,8 @@ function drawBelt(b,thin){if(!b.gp)return;const lw=Math.max(b.w||2,thin?1.2:1.2)
  ctx.strokeStyle=COL.belt;ctx.lineWidth=lw;ctx.stroke();
  ctx.setLineDash([1.2/V.s*6,1.6/V.s*6]);ctx.strokeStyle='#2c2f34';ctx.lineWidth=1.5/V.s;ctx.stroke();ctx.setLineDash([]);
  if(!b.loop){const n=Math.max(1,Math.floor(b.len/14));for(let k=1;k<=n;k++){const q=C.pt(b,b.len*k/(n+1));ctx.save();ctx.translate(q[0],q[1]);ctx.rotate(q[2]*Math.PI/180);ctx.beginPath();ctx.moveTo(-.7,-.7);ctx.lineTo(.7,0);ctx.lineTo(-.7,.7);ctx.strokeStyle='#4b4f57';ctx.lineWidth=1.6/V.s;ctx.stroke();ctx.restore()}}}
-function drawPart(p,b){const q=C.pt(b,p.s);ctx.save();ctx.translate(q[0],q[1]);ctx.rotate(q[2]*Math.PI/180);const l=Math.max(.4,p.l-.15),w=Math.max(.4,p.w||1);
- if(p.mv){ctx.fillStyle=COL.mover;rrect(-l/2,-w/2,l,w,.2);ctx.fill();if(p.car){ctx.fillStyle='#fff';ctx.fillRect(-l/4,-w/4,l/2,w/2)}}
+function drawPart(p,b){const q=C.pt(b,p.s);ctx.save();ctx.translate(q[0],q[1]);ctx.rotate(q[2]*Math.PI/180);const mn=Math.min(3,10/V.s),l=Math.max(.4,p.l-.15,p.mv?mn:0),w=Math.max(.4,p.w||1,p.mv?mn:0);
+ if(p.mv){ctx.fillStyle=COL.mover;rrect(-l/2,-w/2,l,w,.2);ctx.fill();if(p.car){ctx.fillStyle=COL.part;ctx.strokeStyle='#0b3b34';ctx.lineWidth=.8/V.s;rrect(-l*.36,-w*.36,l*.72,w*.72,.15);ctx.fill();ctx.stroke();const ops=Object.keys(p.did||{});ops.forEach((o,k)=>{let h=0;for(let c=0;c<o.length;c++)h=(h*31+o.charCodeAt(c))%360;ctx.fillStyle='hsl('+h+',85%,55%)';ctx.beginPath();ctx.arc(-l*.3+k*.62,w*.62+.45,.28,0,7);ctx.fill()})}}
  else if(p.kd){ctx.fillStyle=COL.bundle;rrect(-l/2,-w/2,l,w,.3);ctx.fill();ctx.strokeStyle='#5a3a10';ctx.lineWidth=1/V.s;for(let k=1;k<=3;k++){const x=-l/2+l*k/4;ctx.beginPath();ctx.moveTo(x,-w/2);ctx.lineTo(x,w/2);ctx.stroke()}}
  else{const c=Math.max(1,Math.round(p.c||1));ctx.fillStyle=COL.part;const g=c>1?.25:0,pw=(w-g*(c-1))/c;for(let k=0;k<c;k++){ctx.fillRect(-l/2,-w/2+k*(pw+g),l,pw)}}
  ctx.restore()}
@@ -1208,7 +1208,7 @@ function drawDial(d){const n=Math.max(2,Math.round(num(d.n,6))),D=sim&&sim.W.D[d
   else{ctx.beginPath();ctx.arc(c[0],c[1],cr*.6,0,7);ctx.fill();txt(String(k),c[0],c[1],Math.max(8,cr*V.s*.9),'#111','center','800')}})}
  {const ob=I(d.out);if(ob&&ob.k==='bin'){const u=dialCell(d,Math.max(2,Math.round(num(d.n,6)))-1);ctx.beginPath();ctx.moveTo(u[0],u[1]);ctx.lineTo(ob.x,ob.y);ctx.setLineDash([.6,.8]);ctx.strokeStyle='#4b4f57';ctx.lineWidth=1.5/V.s;ctx.stroke();ctx.setLineDash([])}}
  {const pth=isPathDial(d),ln=d.shape==='line';txt(d.name||KIND.dial,x,pth?y-.9:ln?y+4.2:y-.9,12,COL.txt);txt(r1(num(d.ix,0)+num(d.st,0)+sp.pr)+' s per turn',x,pth?y+.9:ln?y+5.7:y+.9,10,COL.dim,'center','500')}}
-function endpt(s){if(!s)return[0,0];if(s.k==='dial')return dialCell(s,Math.max(2,Math.round(num(s.n,6)))-1);if(s.k==='belt'){const b=s;if(!b.gp)return[0,0];const p=C.pt(b,b.len||0);return[p[0],p[1]]}return[s.x||0,s.y||0]}
+function endpt(s){if(!s)return[0,0];if(s.k==='tst'||s.k==='gate')return ctr(s);if(s.k==='dial')return dialCell(s,Math.max(2,Math.round(num(s.n,6)))-1);if(s.k==='belt'){const b=s;if(!b.gp)return[0,0];const p=C.pt(b,b.len||0);return[p[0],p[1]]}return[s.x||0,s.y||0]}
 function startpt(s){if(s.k==='belt'&&s.gp){const p=C.pt(s,0);return[p[0],p[1]]}return endpt(s)}
 function drawRailRobot(r){const rl=I(r.rail);if(!rl||!rl.gp)return;const R=sim&&sim.W.R[r.id],x=R?R.x:num(r.pos,2),q=C.pt(rl,x),a=q[2]*Math.PI/180,w=num(r.rw,4),col=stCol(r.id);
  let ex=q[0],ey=q[1],nc=0;
@@ -1218,8 +1218,9 @@ function drawRailRobot(r){const rl=I(r.rail);if(!rl||!rl.gp)return;const R=sim&&
  ctx.save();ctx.translate(q[0],q[1]);ctx.rotate(a);ctx.fillStyle='#22262b';rrect(-w/2,-1.5,w,3,.6);ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=2.5/V.s;ctx.stroke();ctx.restore();
  ctx.beginPath();ctx.moveTo(q[0],q[1]);ctx.lineTo(ex,ey);ctx.strokeStyle='#8a8f98';ctx.lineWidth=.6;ctx.lineCap='round';ctx.stroke();ctx.lineCap='butt';
  ctx.fillStyle='#d8dadd';rrect(ex-.8,ey-.8,1.6,1.6,.3);ctx.fill();
- for(let k=0;k<nc;k++){ctx.fillStyle=COL.part;ctx.beginPath();ctx.arc(ex+(k-(nc-1)/2)*1.1,ey-1.5,.5,0,7);ctx.fill()}
+ drawHeld(ex,ey,R&&(R.part||(R.rec&&R.rec.part)||R.got[0]),nc);
  txt(r.name||'Rail robot',q[0],q[1]+3.4,11,COL.txt)}
+function drawHeld(ex,ey,p,n){if(!n)return;const l=Math.min(3,Math.max(1,(p&&p.l)||1.2)),w=Math.min(3,Math.max(1,(p&&p.w)||1.2));ctx.save();ctx.fillStyle=COL.part;ctx.strokeStyle=COL.acc;ctx.lineWidth=1.6/V.s;rrect(ex-l/2,ey-w/2,l,w,.25);ctx.fill();ctx.stroke();if(n>1){txt('x'+n,ex,ey,9,'#111','center','700')}ctx.restore()}
 function drawRobot(r){if(r.rail&&I(r.rail)&&I(r.rail).k==='rail')return drawRailRobot(r);const R=sim&&sim.W.R[r.id],T=sim?sim.W.t:0,x=r.x,y=r.y,ease=t=>t*t*(3-2*t);let ex=x,ey=y,nc=0;
  if(R&&R.job&&R.src){const s=endpt(R.src);ex=s[0];ey=s[1];
   if(R.mode==='gather')nc=R.got.length;else if(R.mode==='wait')nc=R.part?Math.round(R.part.c||1):0;
@@ -1227,7 +1228,7 @@ function drawRobot(r){if(r.rail&&I(r.rail)&&I(r.rail).k==='rail')return drawRail
  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(ex,ey);ctx.strokeStyle='#8a8f98';ctx.lineWidth=.7;ctx.lineCap='round';ctx.stroke();ctx.lineCap='butt';
  ctx.beginPath();ctx.arc(x,y,1.7,0,7);ctx.fillStyle='#262a2e';ctx.fill();ctx.strokeStyle=stCol(r.id);ctx.lineWidth=2.5/V.s;ctx.stroke();
  ctx.fillStyle='#d8dadd';rrect(ex-.8,ey-.8,1.6,1.6,.3);ctx.fill();
- for(let k=0;k<nc;k++){ctx.fillStyle=COL.part;ctx.beginPath();ctx.arc(ex+(k-(nc-1)/2)*1.1,ey-1.5,.5,0,7);ctx.fill()}
+ drawHeld(ex,ey,R&&(R.part||R.got[0]),nc);
  txt(r.name||'Robot',x,y+3.4,11,COL.txt)}
 function drawBin(b){const n=sim?Math.round(sim.W.FIN[b.id]||0):0;const A=num(b.ang,0)*Math.PI/180;ctx.save();ctx.translate(b.x,b.y);ctx.rotate(A);ctx.translate(-b.x,-b.y);ctx.fillStyle=COL.box;ctx.beginPath();ctx.moveTo(b.x-3,b.y-2);ctx.lineTo(b.x+3,b.y-2);ctx.lineTo(b.x+2.3,b.y+2);ctx.lineTo(b.x-2.3,b.y+2);ctx.closePath();ctx.fill();ctx.strokeStyle='#6b6f77';ctx.lineWidth=2/V.s;ctx.stroke();ctx.restore();
  const bh=Math.abs(2.6*Math.cos(A))+Math.abs(3.4*Math.sin(A));txt(String(n),b.x,b.y,12,'#fff','center','700');txt(b.name||'Bin',b.x,b.y-bh-.8,11,COL.txt)}
@@ -1260,14 +1261,14 @@ function drawGate(g){const b=I(g.on);if(!b||!b.gp)return;const sel1=sel.includes
 function drawSrc(s){const b=I(s.on);if(!b||!b.gp)return;const q=C.pt(b,0);ctx.save();ctx.translate(q[0],q[1]);ctx.rotate(q[2]*Math.PI/180);ctx.beginPath();ctx.moveTo(-2.2,-1.2);ctx.lineTo(0,0);ctx.lineTo(-2.2,1.2);ctx.closePath();ctx.fillStyle=COL.acc;ctx.fill();ctx.restore();
  txt(s.mode==='rate'?r1(num(s.rate,0))+'/min in':'Parts in',q[0]-(q[2]===0?3:0),q[1]-(b.w||2)/2-1.2,10,COL.acc,'center','600')}
 function drawTst(t){const b=I(t.on);if(!b||!b.gp)return;const q=C.pt(b,num(t.at,0));const col=t.role==='load'?COL.ok:t.role==='unload'?COL.tight:'#c9ccd1';
- ctx.save();ctx.translate(q[0],q[1]);ctx.rotate(q[2]*Math.PI/180);ctx.strokeStyle=stColT(t.id,col);ctx.lineWidth=2.5/V.s;ctx.strokeRect(-1,-2.2,2,4.4);ctx.restore();
+ ctx.save();ctx.translate(q[0],q[1]);ctx.rotate(q[2]*Math.PI/180);const wk=sim&&sim.W.SB[t.id]==='work';if(wk){ctx.fillStyle='rgba(61,220,132,.22)';ctx.fillRect(-1.3,-2.5,2.6,5)}ctx.strokeStyle=stColT(t.id,col);ctx.lineWidth=2.5/V.s;ctx.strokeRect(-1,-2.2,2,4.4);ctx.restore();
  txt(t.name||'Stop',q[0],q[1]-3.6,10,COL.txt)}
 function stColT(id,def){const s=sim&&sim.W.SB[id];return s==='work'?COL.ok:def}
 function arrow(x0,y0,x1,y1,col,dash){const dx=x1-x0,dy=y1-y0,L=Math.hypot(dx,dy);if(L<.5)return;const ux=dx/L,uy=dy/L,hx=x1-ux*1.2,hy=y1-uy*1.2;ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(hx,hy);if(dash)ctx.setLineDash([.7,.7]);ctx.strokeStyle=col;ctx.lineWidth=1.8/V.s;ctx.stroke();ctx.setLineDash([]);
  ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(hx-uy*.55,hy+ux*.55);ctx.lineTo(hx+uy*.55,hy-ux*.55);ctx.closePath();ctx.fillStyle=col;ctx.fill()}
 function resolveSpec(s){if(!s)return[];if(String(s).startsWith('G:'))return scene.items.filter(i=>i.grp===s.slice(2));const i=I(s);return i?[i]:[]}
-function srcPt(i){return i.k==='dial'?dialCell(i,Math.max(2,Math.round(num(i.n,6)))-1):i.k==='belt'?(i.gp?C.pt(i,i.len).slice(0,2):[0,0]):[i.x||0,i.y||0]}
-function dstPt(i){return i.k==='dial'?dialCell(i,0):i.k==='belt'?(i.gp?C.pt(i,0).slice(0,2):[0,0]):[i.x||0,i.y||0]}
+function srcPt(i){if(i.k==='tst'||i.k==='gate')return ctr(i);return i.k==='dial'?dialCell(i,Math.max(2,Math.round(num(i.n,6)))-1):i.k==='belt'?(i.gp?C.pt(i,i.len).slice(0,2):[0,0]):[i.x||0,i.y||0]}
+function dstPt(i){if(i.k==='tst'||i.k==='gate')return ctr(i);return i.k==='dial'?dialCell(i,0):i.k==='belt'?(i.gp?C.pt(i,0).slice(0,2):[0,0]):[i.x||0,i.y||0]}
 function drawFlows(){const FC='#6f747c';scene.items.forEach(r=>{if(r.k!=='robot')return;const rp=r.rail?ctr(r):[r.x,r.y];C.jobs(r).forEach(j=>{resolveSpec(j.f).forEach(s=>{const p=srcPt(s);arrow(p[0],p[1],rp[0],rp[1],FC,true)});resolveSpec(j.t).forEach(d=>{const p=dstPt(d);arrow(rp[0],rp[1],p[0],p[1],COL.acc,true)})})});
  scene.items.forEach(u=>{if((u.k==='stn'||u.k==='zone')&&u.out){const b=I(u.out);if(b&&b.k==='bin')arrow(u.x,u.y,b.x,b.y,'#6f747c',true)}})}
 function isFinalUnit(i){if(i.k==='src'||i.k==='bin'||i.k==='pick'||i.k==='tst'||i.k==='gate'||i.k==='nest'||i.k==='robot'||i.k==='stack'||i.k==='track'||i.k==='rail')return false;
