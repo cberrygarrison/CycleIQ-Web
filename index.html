@@ -199,7 +199,8 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const isBelt = i => i.k === 'belt' || i.k === 'track';
 const headsOf = s => Math.max(1, Math.round(num(s.heads, 1)));
 const isStn = i => i.k === 'stn' || i.k === 'zone';
-const served = (items, i) => items.some(r => r.k === 'robot' && jobs(r).some(j => j.f === i.id || j.t === i.id || ((j.f || '').startsWith('G:') && i.grp === j.f.slice(2)) || ((j.t || '').startsWith('G:') && i.grp === j.t.slice(2))));
+const baseSpec = sp => (sp && String(sp).includes('#')) ? String(sp).split('#')[0] : sp;
+const served = (items, i) => items.some(r => r.k === 'robot' && jobs(r).some(j => baseSpec(j.f) === i.id || baseSpec(j.t) === i.id || ((j.f || '').startsWith('G:') && i.grp === j.f.slice(2)) || ((j.t || '').startsWith('G:') && i.grp === j.t.slice(2))));
 const num = (v, d) => (v === '' || v == null || !Number.isFinite(+v)) ? d : +v;
 
 /* ---------- geometry helpers (pure) ---------- */
@@ -291,13 +292,15 @@ function makeSim(scene, opts) {
   const S = JSON.parse(JSON.stringify(scene)), items = S.items, target = num(S.target, 0);
   const I = id => items.find(i => i.id === id);
   /* direct hand-offs: a machine, nest or loop unload stop whose "goes to" is another machine, nest, loop stop or stack moves parts across by itself (no robot drawn) */
-  items.slice().forEach(s => { const t = s.out && I(s.out); if (!t || t.k === 'robot') return;
-    const dir = (s.k === 'stn' || s.k === 'zone' || s.k === 'dial') ? (t.k !== 'belt' && t.k !== 'bin') : (s.k === 'nest' || s.k === 'gate' || (s.k === 'tst' && s.role === 'unload'));
-    if (dir) items.push({ id: '~' + s.id, k: 'robot', name: 'Hand-off from ' + (s.name || s.id), x: 0, y: 0, j1f: s.id, j1t: s.out, j1c: Math.max(.05, num(s.xt, .5)), j1n: 1, auto: 1 }); });
+  items.slice().forEach(s => { const t = s.out && I(baseSpec(s.out)); if (!t || t.k === 'robot') return;
+    const dir = (s.k === 'stn' || s.k === 'zone' || s.k === 'dial') ? (t.k !== 'belt' && t.k !== 'bin' || (s.k === 'dial' && s.oc)) : (s.k === 'nest' || s.k === 'gate' || (s.k === 'tst' && s.role !== 'load'));
+    if (dir) items.push({ id: '~' + s.id, k: 'robot', name: 'Hand-off from ' + (s.name || s.id), x: 0, y: 0, j1f: (s.k === 'dial' && s.oc) ? s.id + '#' + s.oc : s.id, j1t: s.out, j1c: Math.max(.05, num(s.xt, .5)), j1n: 1, auto: 1 }); });
   let W, ALL = [], LN = [];
   const grpOf = g => items.filter(i => i.grp === g);
-  const match = (spec, id) => spec === id || (spec && spec.startsWith('G:') && (I(id) || {}).grp === spec.slice(2));
-  const cand = spec => spec ? (spec.startsWith('G:') ? grpOf(spec.slice(2)) : [I(spec)].filter(Boolean)) : [];
+  const match = (spec, id) => baseSpec(spec) === id || (spec && spec.startsWith('G:') && (I(id) || {}).grp === spec.slice(2));
+  const cand = spec => { if (!spec) return []; if (spec.startsWith('G:')) return grpOf(spec.slice(2)); if (spec.includes('#')) { const [id, k] = spec.split('#'), d = I(id); if (!d) return []; const n = d.k === 'dial' ? dialSpec(d).n : 1; return [{ ...d, cell: Math.max(0, Math.min(n - 1, Math.round(num(k, 1)) - 1)) }]; } return [I(spec)].filter(Boolean); };
+  const takeCells = id => { const set = new Set(); items.forEach(r => { if (r.k !== 'robot') return; jobs(r).forEach(j => { if (baseSpec(j.f) === id) set.add(String(j.f).includes('#') ? cand(j.f)[0].cell : -1); }); }); return set; };
+  const putCells = id => { const set = new Set(); items.forEach(r => { if (r.k !== 'robot') return; jobs(r).forEach(j => { if (baseSpec(j.t) === id) set.add(String(j.t).includes('#') ? cand(j.t)[0].cell : 0); }); }); return set; };
   const clear = (L, len) => L.every(p => p.s - p.l / 2 >= len + .1);
   const gAt = g => { const b = I(g.on); return Math.max(0, Math.min(b ? b.len : 0, num(g.at, 0))); };
   const gClear = (L, g, l) => { const a = gAt(g); return L.every(p => Math.abs(p.s - a) >= (p.l + l) / 2 + .05); };
@@ -336,7 +339,7 @@ function makeSim(scene, opts) {
       if (i.k === 'src') W.SR[i.id] = { nx: 0, cnt: 0 };
       if (i.k === 'robot') W.R[i.id] = { job: null, t0: 0, cyc: 1, part: null, src: null, dst: null, placed: 1, blk: 0, mode: '', got: [], x: num(i.pos, num(i.rw, 4) / 2), vel: 0, tx: num(i.pos, num(i.rw, 4) / 2), ph: 'idle', tmr: 0, pt0: 0, pd: 1, rec: null, dstPos: 0 };
       if (i.k === 'tst') W.TS[i.id] = { n: 0, nx: 0 };
-      if (i.k === 'dial') { const sp = dialSpec(i); W.D[i.id] = { c: Array(sp.n).fill(null), ph: 0, ts: 0, t1: num(i.st, 0) + sp.pr, blk: 0, stv: 0, sp, cnt: 0, rsv: 0 }; }
+      if (i.k === 'dial') { const sp = dialSpec(i); W.D[i.id] = { c: Array(sp.n).fill(null), ph: 0, ts: 0, t1: num(i.st, 0) + sp.pr, blk: 0, stv: 0, sp, cnt: 0, rsv: 0, rc: {} }; }
       if (i.k === 'track' && i.sg) {
         const n = Math.max(1, Math.round(num(i.movers, 6)));
         for (let m = 0; m < n; m++) W.B[i.id].push({ s: m * i.len / n, ps: m * i.len / n, l: num(i.ml, .8), w: num(i.mw, .8), c: Math.max(1, num(i.pp, 1)), mv: 1, car: 0, did: {}, hold: -1, st: null });
@@ -356,10 +359,10 @@ function makeSim(scene, opts) {
     if (isStn(d)) { const h = R.h; h.p = p; h.tt = ptime(d, p); h.e = W.t + h.tt; h.rsv = 0; return true; }
     if (isBelt(d)) { const L = W.B[d.id]; if (!clear(L, p.l)) return false; L.push({ ...p, s: p.l / 2, ps: p.l / 2 }); return true; }
     if (d.k === 'stack') { const s = W.ST[d.id]; s.lay++; s.res--; s.c = p.c; W.pl += p.c; return true; }
-    if (d.k === 'dial') { const q = W.D[d.id]; if (q.ph !== 0 || q.c[0]) return false; q.c[0] = p; q.rsv = 0; return true; }
+    if (d.k === 'dial') { const q = W.D[d.id], c = d.cell != null ? d.cell : 0; if (q.ph !== 0 || q.c[c]) return false; q.c[c] = p; delete q.rc[c]; q.rsv = Object.keys(q.rc).length ? 1 : 0; return true; }
     if (d.k === 'bin') { W.out += (p.pn || p.c); W.FIN[d.id] += (p.pn || p.c); return true; }
     if (d.k === 'gate') { const b = I(d.on), L = W.B[b.id], a = gAt(d); if (!gClear(L, d, p.l)) return false; const n = { ...p, s: a, ps: a, pg: { [d.id]: 1 } }; delete n.rob; delete n.rdy; L.push(n); W.G[d.id].rsv = 0; return true; }
-    if (d.k === 'tst') { const c = R.dcar; c.car = 1; c.c = p.c; c.did = {}; c.rsv = 0; c.want = 0; c.hold = -1; c.st = null; const ts = W.TS[d.id]; ts.n = Math.max(0, ts.n - 1); W.ev++; return true; }
+    if (d.k === 'tst') { const c = R.dcar; c.car = 1; c.c = p.c; c.did = { ...(p.did || {}) }; c.rsv = 0; c.want = 0; const ts = W.TS[d.id], ok = (d.op && String(d.op).trim()) || d.id; if (d.role === 'process' && !c.did[ok]) { c.hold = W.t + num(d.t, 1); c.st = d; } else { c.hold = -1; c.st = null; ts.n = Math.max(0, ts.n - 1); } W.ev++; return true; }
     if (d.k === 'nest') { const q = W.N[d.id]; q.p.push(p); q.rsv = Math.max(0, q.rsv - 1); q.peak = Math.max(q.peak, q.p.length); return true; }
     return true;
   }
@@ -386,10 +389,10 @@ function makeSim(scene, opts) {
     for (const s of ordered(spec, rc, 'src')) {
       if (isBelt(s)) { const L = W.B[s.id], h = L && L[0]; if (h && !h.rob && s.to === rid && h.s >= s.len - h.l / 2 - 1e-6) return { s, k: 'b' }; }
       else if (isStn(s)) { const h = W.H[s.id].find(x => x.p && !x.p.rob && W.t >= x.e); if (h) return { s, k: 's', h }; }
-      else if (s.k === 'dial') { const q = W.D[s.id], N = q.c.length; if (q.c[N - 1] && !q.c[N - 1].rob && q.ph === 0) return { s, k: 'd' }; }
+      else if (s.k === 'dial') { const q = W.D[s.id], N = q.c.length, c = s.cell != null ? s.cell : N - 1, rd = s.cell != null ? q.t1 - q.sp.pr + (q.sp.times[c] != null ? q.sp.times[c] : q.sp.pr) : -1e9; if (q.c[c] && !q.c[c].rob && q.ph === 0 && W.t >= rd - 1e-9) return { s, k: 'd', c }; }
       else if (s.k === 'nest') { const p = W.N[s.id].p.find(x => !x.rob); if (p) return { s, k: 'n', p }; }
       else if (s.k === 'gate' && s.rbs) { const L = W.B[s.on], a = gAt(s), h = L && L.find(p => p.rdy && !p.rob && Math.abs(p.s - a) < 1e-6 && !(p.pg && p.pg[s.id])); if (h) return { s, k: 'g', p: h }; }
-      else if (s.k === 'tst' && s.rbs && s.role === 'unload') { const L = W.B[s.on], c = L && L.find(x => x.st === s && x.rdy && !x.rob && x.car); if (c) return { s, k: 't', car: c, p: { s: 1, l: 1.5, w: 1.5, c: c.c, kd: 0, q: 0 } }; }
+      else if (s.k === 'tst' && s.rbs && s.role !== 'load') { const L = W.B[s.on], c = L && L.find(x => x.st === s && x.rdy && !x.rob && x.car); if (c) return { s, k: 't', car: c, p: { s: 1, l: 1.5, w: 1.5, c: c.c, kd: 0, q: 0, did: { ...c.did } } }; }
     }
     return null;
   }
@@ -398,10 +401,10 @@ function makeSim(scene, opts) {
       if (isStn(s)) { const h = W.H[s.id].find(x => !x.p && !x.rsv); if (h) return { s, h }; }
       else if (isBelt(s)) { const L = W.B[s.id]; if (L && s.sg && clear(L, part.l)) return { s }; }
       else if (s.k === 'stack') { const q = W.ST[s.id]; if (q && q.lay + q.res < s.n && !q.pend) return { s }; }
-      else if (s.k === 'dial') { const q = W.D[s.id]; if (q && !q.c[0] && !q.rsv) return { s }; }
+      else if (s.k === 'dial') { const q = W.D[s.id], c = s.cell != null ? s.cell : 0; if (q && !q.c[c] && !q.rc[c]) return { s }; }
       else if (s.k === 'nest') { const q = W.N[s.id]; if (q && q.p.length + q.rsv < q.cap) return { s }; }
       else if (s.k === 'gate' && s.rbd) { const b = I(s.on), L = b && W.B[b.id]; if (L && !W.G[s.id].rsv && gClear(L, s, part.l)) return { s }; }
-      else if (s.k === 'tst' && s.rbd && s.role === 'load') { const L = W.B[s.on], c = L && L.find(x => x.st === s && x.want && !x.car && !x.rsv); if (c) return { s, car: c }; }
+      else if (s.k === 'tst' && s.rbd && s.role !== 'unload') { const L = W.B[s.on], c = L && L.find(x => x.st === s && x.want && !x.car && !x.rsv); if (c) return { s, car: c }; }
       else if (s.k === 'bin') return { s };
     }
     return null;
@@ -415,8 +418,8 @@ function makeSim(scene, opts) {
     const allOps = [...new Set(sts.filter(s => s.role === 'process').map(opKey))];
     L.forEach(p => {
       if (p.hold >= 0 && T >= p.hold) {
-        if (p.st.rbs && p.st.role === 'unload') { p.rdy = 1; return; }
-        if (p.st.rbd && p.st.role === 'load') { p.want = 1; return; }
+        if (!p.car && p.st.rbd && p.st.role !== 'unload') { p.want = 1; return; }
+        if (p.car && p.st.rbs && p.st.role !== 'load') { if (p.rdy) return; if (p.st.role === 'process') p.did[opKey(p.st)] = 1; p.rdy = 1; return; }
         const s = p.st, ts = W.TS[s.id]; ts.n = Math.max(0, ts.n - 1);
         if (s.role === 'load') { p.car = 1; p.did = {}; W.pin += p.c; }
         else if (s.role === 'process') p.did[opKey(s)] = 1;
@@ -428,7 +431,7 @@ function makeSim(scene, opts) {
     const needs = (p, s) => {
       if (p.hold >= 0) return false;
       if (s.role === 'load') { if (p.car) return false; if (s.rbd) return true; const r = sat ? 0 : (num(s.rate, 0) || target); return !(r > 0) || T >= W.TS[s.id].nx - 1e-9; }
-      if (s.role === 'process') return !!p.car && !p.did[opKey(s)];
+      if (s.role === 'process') return s.rbd && !p.car ? !p.rsv : (!!p.car && !p.did[opKey(s)]);
       if (s.role === 'unload') return !!p.car && allOps.every(o => p.did[o]);
       return false;
     };
@@ -560,20 +563,20 @@ function makeSim(scene, opts) {
       });
     });
     /* robots */
-    const take = (sr) => sr.k === 'g' ? (() => { const L = W.B[sr.s.on], i = L.indexOf(sr.p); if (i >= 0) L.splice(i, 1); delete sr.p.rdy; W.G[sr.s.id].hp = null; return sr.p; })() : sr.k === 't' ? (() => { relCar(sr); return sr.p; })() : sr.k === 'n' ? (() => { const q = W.N[sr.s.id], i = q.p.indexOf(sr.p); return q.p.splice(i, 1)[0]; })() : sr.k === 'b' ? W.B[sr.s.id].shift() : sr.k === 's' ? (() => { const p = sr.h.p; sr.h.p = null; return p; })() : (() => { const q = W.D[sr.s.id], N = q.c.length, p = q.c[N - 1]; q.c[N - 1] = null; return p; })();
+    const take = (sr) => sr.k === 'g' ? (() => { const L = W.B[sr.s.on], i = L.indexOf(sr.p); if (i >= 0) L.splice(i, 1); delete sr.p.rdy; W.G[sr.s.id].hp = null; return sr.p; })() : sr.k === 't' ? (() => { relCar(sr); return sr.p; })() : sr.k === 'n' ? (() => { const q = W.N[sr.s.id], i = q.p.indexOf(sr.p); return q.p.splice(i, 1)[0]; })() : sr.k === 'b' ? W.B[sr.s.id].shift() : sr.k === 's' ? (() => { const p = sr.h.p; sr.h.p = null; return p; })() : (() => { const q = W.D[sr.s.id], c = sr.c != null ? sr.c : q.c.length - 1, p = q.c[c]; q.c[c] = null; return p; })();
     const begin = (R, j, part, ds) => {
       R.job = j; R.mode = 'xfer'; R.t0 = T; R.cyc = j.c; R.part = part; R.dst = ds.s; R.placed = 0; R.got = [];
-      if (isStn(ds.s)) { R.h = ds.h; ds.h.rsv = 1; } else if (ds.s.k === 'stack') W.ST[ds.s.id].res++; else if (ds.s.k === 'dial') W.D[ds.s.id].rsv = 1; else if (ds.s.k === 'nest') W.N[ds.s.id].rsv++; else if (ds.s.k === 'gate') W.G[ds.s.id].rsv = 1; else if (ds.s.k === 'tst') { R.dcar = ds.car; ds.car.rsv = 1; }
+      if (isStn(ds.s)) { R.h = ds.h; ds.h.rsv = 1; } else if (ds.s.k === 'stack') W.ST[ds.s.id].res++; else if (ds.s.k === 'dial') { const q = W.D[ds.s.id]; q.rc[ds.s.cell != null ? ds.s.cell : 0] = 1; q.rsv = 1; } else if (ds.s.k === 'nest') W.N[ds.s.id].rsv++; else if (ds.s.k === 'gate') W.G[ds.s.id].rsv = 1; else if (ds.s.k === 'tst') { R.dcar = ds.car; ds.car.rsv = 1; }
       W.ev++;
     };
     const railRobot = (r, R, rail) => {
       const rc = () => ({ rail, x: R.x }), peers = items.filter(o => o.k === 'robot' && o.rail === rail.id && o !== r);
-      const partOf = (sr) => sr.k === 'n' || sr.k === 'g' || sr.k === 't' ? sr.p : sr.k === 'b' ? W.B[sr.s.id][0] : sr.k === 's' ? sr.h.p : W.D[sr.s.id].c[W.D[sr.s.id].c.length - 1];
-      const grab = (rec) => { const p = rec.part; if (rec.k === 'g') { const L = W.B[rec.s.on], i = L.indexOf(p); if (i >= 0) L.splice(i, 1); delete p.rdy; W.G[rec.s.id].hp = null; } else if (rec.k === 't') { relCar(rec); } else if (rec.k === 'n') { const L = W.N[rec.s.id].p, i = L.indexOf(p); if (i >= 0) L.splice(i, 1); } else if (rec.k === 'b') { const L = W.B[rec.s.id], i = L.indexOf(p); if (i >= 0) L.splice(i, 1); } else if (rec.k === 's') { if (rec.h.p === p) rec.h.p = null; } else { const q = W.D[rec.s.id], N = q.c.length; if (q.c[N - 1] === p) q.c[N - 1] = null; } delete p.rob; return p; };
-      const reserve = (ds) => { R.dst = ds.s; R.dstPos = cl(stopPos(rail, ds.s, 'dst')); if (isStn(ds.s)) { R.h = ds.h; ds.h.rsv = 1; } else if (ds.s.k === 'stack') W.ST[ds.s.id].res++; else if (ds.s.k === 'dial') W.D[ds.s.id].rsv = 1; else if (ds.s.k === 'nest') W.N[ds.s.id].rsv++; else if (ds.s.k === 'gate') W.G[ds.s.id].rsv = 1; else if (ds.s.k === 'tst') { R.dcar = ds.car; ds.car.rsv = 1; } };
+      const partOf = (sr) => sr.k === 'n' || sr.k === 'g' || sr.k === 't' ? sr.p : sr.k === 'b' ? W.B[sr.s.id][0] : sr.k === 's' ? sr.h.p : W.D[sr.s.id].c[sr.c != null ? sr.c : W.D[sr.s.id].c.length - 1];
+      const grab = (rec) => { const p = rec.part; if (rec.k === 'g') { const L = W.B[rec.s.on], i = L.indexOf(p); if (i >= 0) L.splice(i, 1); delete p.rdy; W.G[rec.s.id].hp = null; } else if (rec.k === 't') { relCar(rec); } else if (rec.k === 'n') { const L = W.N[rec.s.id].p, i = L.indexOf(p); if (i >= 0) L.splice(i, 1); } else if (rec.k === 'b') { const L = W.B[rec.s.id], i = L.indexOf(p); if (i >= 0) L.splice(i, 1); } else if (rec.k === 's') { if (rec.h.p === p) rec.h.p = null; } else { const q = W.D[rec.s.id], c = rec.c != null ? rec.c : q.c.length - 1; if (q.c[c] === p) q.c[c] = null; } delete p.rob; return p; };
+      const reserve = (ds) => { R.dst = ds.s; R.dstPos = cl(stopPos(rail, ds.s, 'dst')); if (isStn(ds.s)) { R.h = ds.h; ds.h.rsv = 1; } else if (ds.s.k === 'stack') W.ST[ds.s.id].res++; else if (ds.s.k === 'dial') { const q = W.D[ds.s.id]; q.rc[ds.s.cell != null ? ds.s.cell : 0] = 1; q.rsv = 1; } else if (ds.s.k === 'nest') W.N[ds.s.id].rsv++; else if (ds.s.k === 'gate') W.G[ds.s.id].rsv = 1; else if (ds.s.k === 'tst') { R.dcar = ds.car; ds.car.rsv = 1; } };
       const cl = (x) => Math.max(num(r.rw, 4) / 2, Math.min(rail.len - num(r.rw, 4) / 2, x));
       const arrived = () => Math.abs(R.x - R.tx) < .03 && Math.abs(R.vel) < .08;
-      const startPick = (sr) => { const p = partOf(sr); p.rob = r.id; if (sr.car) sr.car.rob = r.id; R.rec = { s: sr.s, k: sr.k, h: sr.h, car: sr.car, part: p }; R.tx = cl(stopPos(rail, sr.s, 'src')); R.ph = 'toPick'; };
+      const startPick = (sr) => { const p = partOf(sr); p.rob = r.id; if (sr.car) sr.car.rob = r.id; R.rec = { s: sr.s, k: sr.k, h: sr.h, car: sr.car, c: sr.c, part: p }; R.tx = cl(stopPos(rail, sr.s, 'src')); R.ph = 'toPick'; };
       /* Rail rules: a robot reserves the stretch of rail its job needs (all or nothing, so two robots can never wait on each other),
          idle robots in that stretch are pushed aside if there is room (they cannot pass each other), robots mid-job are never disturbed. */
       const sepP = (o, p) => (num(o.rw, 4) + num(p.rw, 4)) / 2 + .5;
@@ -642,7 +645,7 @@ function makeSim(scene, opts) {
         for (const j of jobs(r)) {
           const sr = findReady(j.f, r.id); if (!sr) continue;
           if (j.n > 1) { R.job = j; R.mode = 'gather'; R.got = [take(sr)]; R.src = sr.s; R.dst = null; R.placed = 1; W.ev++; if (R.got.length >= j.n) { R.mode = 'wait'; R.part = R.got[0]; R.got = []; } break; }
-          const part = sr.k === 'n' || sr.k === 'g' || sr.k === 't' ? sr.p : sr.k === 'b' ? W.B[sr.s.id][0] : sr.k === 's' ? sr.h.p : W.D[sr.s.id].c[W.D[sr.s.id].c.length - 1];
+          const part = sr.k === 'n' || sr.k === 'g' || sr.k === 't' ? sr.p : sr.k === 'b' ? W.B[sr.s.id][0] : sr.k === 's' ? sr.h.p : W.D[sr.s.id].c[sr.c != null ? sr.c : W.D[sr.s.id].c.length - 1];
           const ds = findAccept(j.t, part); if (!ds) continue;
           take(sr); R.src = sr.s; begin(R, j, part, ds); break;
         }
@@ -653,12 +656,13 @@ function makeSim(scene, opts) {
       if (d.k !== 'dial') return;
       const q = W.D[d.id], N = q.c.length; q.blk = 0; q.stv = 0;
       if (T < q.t1) return;
-      const ob = I(d.out), ib = ALL.find(b => b.to === d.id), rf = items.some(r => r.k === 'robot' && jobs(r).some(j => match(j.t, d.id)));
+      const ob = I(d.out), ib = ALL.find(b => b.to === d.id), rf = putCells(d.id).has(0);
       if (q.ph === 0) {
-        const last = q.c[N - 1], hasRobot = items.some(r => r.k === 'robot' && jobs(r).some(j => match(j.f, d.id)));
-        if (last && (hasRobot || (ob && isBelt(ob) && W.B[ob.id] && !clear(W.B[ob.id], last.l)))) { q.blk = 1; return; }
+        const last = q.c[N - 1], tc = takeCells(d.id);
+        if (last && ((tc.has(-1) || tc.has(N - 1)) || (ob && isBelt(ob) && W.B[ob.id] && !clear(W.B[ob.id], last.l)))) { q.blk = 1; return; }
+        if ([...tc].some(c => c >= 0 && q.c[c])) { q.blk = 1; return; }
         if (ib && W.B[ib.id]) { const h = W.B[ib.id][0]; if (!(h && h.s >= ib.len - h.l / 2 - 1e-6)) { q.stv = 1; return; } }
-        if (rf && (q.rsv || !q.c[0])) { q.stv = 1; return; }
+        if ((rf && !q.c[0]) || q.rsv) { q.stv = 1; return; }
         q.ph = 1; q.ts = T; q.t1 = T + num(d.ix, 1); return;
       }
       const u = q.c[N - 1];
@@ -914,20 +918,31 @@ function addItem(k){if(k==='track')return loopAsk();push();const[cx,cy]=viewCent
  scene.items.push(o);sel=[id];changed(true);tab='set';render()}
 function nmOf(i){return (i&&(i.name||KIND[i.k]))||''}
 const SRCK=['belt','stn','zone','dial','nest','gate','tst'],DSTK=['stn','zone','belt','stack','dial','bin','nest','gate','tst'];
-const roleOk=(i,as)=>i.k!=='tst'||(as==='f'?i.role==='unload':i.role==='load')&&true;
+const roleOk=(i,as)=>i.k!=='tst'||(as==='f'?i.role!=='load':i.role!=='unload');
 function jobSlot(R,side){const o=side==='f'?'t':'f';for(let n=1;n<=8;n++)if(!R['j'+n+side]&&R['j'+n+o])return n;for(let n=1;n<=8;n++)if(!R['j'+n+'f']&&!R['j'+n+'t'])return n;return 0}
 function robotJob(R,side,id){const n=jobSlot(R,side);if(!n)return 0;R['j'+n+side]=id;R.asm=R.asm||[];if(R.rail){if(R['j'+n+'p']==null||R['j'+n+'p']===''){R['j'+n+'p']=1;R['j'+n+'l']=1;R.asm.push('j'+n+'p','j'+n+'l')}}else if(R['j'+n+'c']==null||R['j'+n+'c']===''){R['j'+n+'c']=3;R.asm.push('j'+n+'c')}if(R['j'+n+'n']==null||R['j'+n+'n']==='')R['j'+n+'n']=1;return n}
 function linkDone(m,sl,quiet){changed(!quiet);if(!quiet){if(sl)sel=[sl];tab='set'}render();say(m)}
 function autoBelt(A,B){const dv={d:[0,1],u:[0,-1],l:[-1,0],r:[1,0]}[A.exd]||[0,1],e={x1:A.x+dv[0]*num(A.exl,10),y1:A.y+dv[1]*num(A.exl,10)};const bid=newId('belt'),bc=bbox(B),tx=(bc[0]+bc[2])/2,ty=(bc[1]+bc[3])/2,dx=tx-e.x1,dy=ty-e.y1,d=Math.hypot(dx,dy)||1,k=Math.max(.05,(d-Math.max(2,(bc[2]-bc[0])/2))/d);
  const o={id:bid,k:'belt',name:'Conveyor',pts:[[r1(e.x1),r1(e.y1)],[r1(e.x1+dx*k),r1(e.y1+dy*k)]],v:DEF.beltV,w:2,to:B.id,asm:['v']};scene.items.push(o);return o}
 let linkRobot=true;try{linkRobot=localStorage.getItem('cycleiq-linkrobot')!=='0'}catch(e){}
-function connect(a,b){let A=I(a),B=I(b);if(!A||!B||a===b)return;
+function connect(a,b){let sa=a,sb=b;const a0=bs(a),b0=bs(b);a=a0;b=b0;let A=I(a),B=I(b);if(!A||!B||a===b)return;
+ let cA=cellN(sa),cB=cellN(sb);if(A.k==='dial'&&cA===Math.max(2,Math.round(num(A.n,6)))){cA=0;sa=a}if(B.k==='dial'&&cB===1){cB=0;sb=b}
+ /* a specific station of an index table or indexing conveyor */
+ if((cA&&A.k==='dial')||(cB&&B.k==='dial')){
+  if(A.k==='robot'&&cB){push();const n=robotJob(A,'t',sb);if(!n)return say(nmOf(A)+' already has 8 trips.');return linkDone(nmOf(A)+' now puts parts on station '+cB+' of '+nmOf(B)+' (trip '+n+').',A.id)}
+  if(B.k==='robot'&&cA){push();const n=robotJob(B,'f',sa);if(!n)return say(nmOf(B)+' already has 8 trips.');return linkDone(nmOf(B)+' now takes parts from station '+cA+' of '+nmOf(A)+' (trip '+n+').',B.id)}
+  if(A.k==='robot'||B.k==='robot')return say('A robot works one station at a time. Tap the robot, then the station, or the station, then the robot.');
+  const okS=['stn','zone','dial','nest','tst'].includes(A.k)&&!(A.k==='tst'&&A.role==='load'),okD=['stn','zone','dial','nest','stack','belt','bin','tst'].includes(B.k)&&!(B.k==='tst'&&B.role==='unload');
+  if(!okS||!okD)return say('These two cannot be linked: '+KIND[A.k]+' to '+KIND[B.k]+'.');
+  push();
+  if(!linkRobot&&(A.k==='dial'||A.k==='stn'||A.k==='zone'||A.k==='nest'||A.k==='tst')){A.out=sb;if(A.k==='dial'){if(cA)A.oc=cA;else delete A.oc}return linkDone(nmOf(A)+(cA?' station '+cA:'')+' now hands parts straight to '+nmOf(B)+(cB?' station '+cB:'')+' (no robot, assumed 0.5 s).',A.id)}
+  const rid=newId('robot'),P=ctr(A),Q=ctr(B),Rb={id:rid,k:'robot',name:'Transfer',x:r1((P[0]+Q[0])/2),y:r1((P[1]+Q[1])/2),asm:[]};scene.items.push(Rb);robotJob(Rb,'f',sa);robotJob(Rb,'t',sb);return linkDone('Added a transfer robot from '+nmOf(A)+(cA?' station '+cA:'')+' to '+nmOf(B)+(cB?' station '+cB:'')+'.',rid)}
  if(A.k==='track'){const u=stopsOf(A).find(t=>t.role==='unload');if(!u)return say('That loop has no unload station yet. Add one, then link it.');A=u;a=u.id}
  if(B.k==='track'){const u=stopsOf(B).find(t=>t.role==='load');if(!u)return say('That loop has no load station yet. Add one, then link it.');B=u;b=u.id}
  if(A.id===B.id)return;
  const nA=nmOf(A),nB=nmOf(B),U=['stn','zone','dial'];
  /* direct hand-off, no robot: machine, nest or loop unload stop to the next piece */
- {const srcOk=U.includes(A.k)||A.k==='nest'||(A.k==='tst'&&A.role==='unload'),dstOk=['stn','zone','dial','nest','stack','gate','belt','bin'].includes(B.k)||(B.k==='tst'&&B.role==='load');
+ {const srcOk=U.includes(A.k)||A.k==='nest'||(A.k==='tst'&&A.role!=='load'),dstOk=['stn','zone','dial','nest','stack','gate','belt','bin'].includes(B.k)||(B.k==='tst'&&B.role!=='unload');
   if(srcOk&&dstOk&&!(B.k==='gate'&&B.type==='buf')&&((!linkRobot&&!U.includes(A.k))||((A.k==='nest'||A.k==='tst')&&(B.k==='belt'||B.k==='bin'))||(!linkRobot&&U.includes(A.k)&&B.k!=='belt'&&B.k!=='bin'))){push();A.out=b;return linkDone(nA+' now hands parts straight to '+nB+(isDirect(A)?' (no robot, assumed 0.5 s). Change the hand-off time in Settings.':'.'),A.id)}}
  /* machine, conveyor or bin links, with a transfer robot where nothing connects them directly */
  if(A.k==='belt'&&['belt','stn','zone','dial','bin'].includes(B.k)){push();A.to=b;return linkDone(nA+' now feeds '+nB,A.id,1)}
@@ -938,21 +953,20 @@ function connect(a,b){let A=I(a),B=I(b);if(!A||!B||a===b)return;
  if(A.k==='src'&&B.k==='belt'){push();A.on=b;return linkDone(nA+' now puts parts on '+nB,A.id)}
  if(A.k==='gate'&&B.k==='belt'||A.k==='belt'&&B.k==='gate'){push();const g=A.k==='gate'?A:B,bl=A.k==='belt'?A:B;g.on=bl.id;g.at=r1(Math.min(num(g.at,0),Math.max(0,(bl.len||20)-(g.type==='buf'?num(g.len,6):0))));return linkDone(nmOf(g)+' now sits on '+nmOf(bl),g.id)}
  if(A.k==='rail'&&B.k==='robot'||A.k==='robot'&&B.k==='rail'){push();const rb=A.k==='robot'?A:B,rl=A.k==='rail'?A:B;rb.rail=rl.id;if(rl.gp)rb.pos=r1(C.near(rl,rb.x||0,rb.y||0));else rb.pos=r1((rl.len||20)/2);if(rb.rw==null)rb.rw=DEF.robW;return linkDone(nmOf(rb)+' now rides on '+nmOf(rl),rb.id)}
- if(A.k==='robot'&&B.k==='tst'&&B.role!=='load')return say('A robot can only put parts on a LOAD station of a mover loop. This one is a '+B.role+' station.');
- if(A.k==='tst'&&B.k==='robot'&&A.role!=='unload')return say('A robot can only take parts from an UNLOAD station of a mover loop. This one is a '+A.role+' station.');
+ if(A.k==='robot'&&B.k==='tst'&&B.role==='unload')return say('A robot cannot put parts on an UNLOAD station. Use a load or process station.');
+ if(A.k==='tst'&&B.k==='robot'&&A.role==='load')return say('A robot cannot take parts from a LOAD station. Use a process or unload station.');
  if((A.k==='robot'&&B.k==='gate'&&B.type==='buf')||(A.k==='gate'&&A.type==='buf'&&B.k==='robot'))return say('A buffer zone holds parts back for you. Add a Stop at the spot where the robot should reach the part.');
  if(A.k==='robot'&&DSTK.includes(B.k)){push();const n=robotJob(A,'t',b);if(!n){return say(nA+' already has 8 trips.')}return linkDone(nA+' now puts parts on '+nB+' (trip '+n+'). Pick what it takes from in Settings if it is not set.',A.id)}
  if(SRCK.includes(A.k)&&B.k==='robot'){push();if(A.k==='belt'){A.to=b}const n=robotJob(B,'f',a);if(!n)return say(nB+' already has 8 trips.');return linkDone(nB+' now takes parts from '+nA+' (trip '+n+'). Pick where it puts them in Settings if it is not set.',B.id)}
  if(A.k==='tst'&&A.role==='load'&&B.k!=='robot')return say('A LOAD station only receives parts. Link from an unload station instead.');
- if(B.k==='tst'&&B.role==='unload'&&A.k!=='robot')return say('An UNLOAD station only sends parts out. Link to a load station instead.');
+ if(B.k==='tst'&&B.role==='unload'&&A.k!=='robot')return say('An UNLOAD station only sends parts out. Link to a load or process station instead.');
  if(SRCK.includes(A.k)&&DSTK.includes(B.k)){push();const rid=newId('robot'),R={id:rid,k:'robot',name:'Transfer',x:r1((ctr(A)[0]+ctr(B)[0])/2),y:r1((ctr(A)[1]+ctr(B)[1])/2),asm:[]};scene.items.push(R);if(A.k==='belt')A.to=rid;robotJob(R,'f',a);robotJob(R,'t',b);return linkDone('Added a transfer robot from '+nA+' to '+nB+'. Change its time in Settings.',rid)}
  if(A.k==='stack'&&(['stn','zone','dial'].includes(B.k))){push();const bt=autoBelt(A,B);if(!bt)return say('Could not place a conveyor here.');A.out=bt.id;return linkDone('Added a conveyor from the exit of '+nA+' to '+nB+'. Drag it or change its shape if it is in the way.',bt.id)}
  if(A.k==='stack'&&B.k==='nest')return say('Bundles leave a stack on its exit lane. Link the stack to a conveyor, then link that conveyor to '+nB+'.');
- if(A.k==='tst'&&A.role==='process'||B.k==='tst'&&B.role==='process')return say('Only the LOAD and UNLOAD stations of a mover loop can be linked, because a robot carries parts in or out there.');
  if(A.k==='track'||B.k==='track')return say('Link a station on the loop, not the loop itself.');
  say('These two cannot be linked directly: '+KIND[A.k]+' to '+KIND[B.k]+'. Tap another piece, or use Add a step.')}
 let lbTimer=0;
-function linkBar(){const b=$('linkbar');if(!b)return;clearTimeout(lbTimer);if(linkMode){b.className='show';$('lbt').innerHTML=linkFrom?'<b>LINK</b> &nbsp;From <b>'+esc(nmOf(I(linkFrom))||linkFrom)+'</b>. Now tap the piece parts go <b>TO</b>.':'<b>LINK</b> &nbsp;Tap the piece parts come <b>FROM</b>.';$('lbx').style.display='';$('lbm').style.display='';$('lbm').textContent=linkRobot?'Robot between: ON':'Direct: no robot'}else b.className=''}
+function linkBar(){const b=$('linkbar');if(!b)return;clearTimeout(lbTimer);if(linkMode){b.className='show';$('lbt').innerHTML=linkFrom?'<b>LINK</b> &nbsp;From <b>'+esc((nmOf(I(bs(linkFrom)))||linkFrom)+(cellN(linkFrom)?' station '+cellN(linkFrom):''))+'</b>. Now tap the piece parts go <b>TO</b>.':'<b>LINK</b> &nbsp;Tap the piece parts come <b>FROM</b>.';$('lbx').style.display='';$('lbm').style.display='';$('lbm').textContent=linkRobot?'Robot between: ON':'Direct: no robot'}else b.className=''}
 function linkMsg(m){const b=$('linkbar');if(!b||linkMode)return;clearTimeout(lbTimer);b.className='show msg';$('lbt').textContent=m;$('lbx').style.display='none';$('lbm').style.display='none';lbTimer=setTimeout(()=>{if(!linkMode)b.className=''},5000)}
 function linkCancel(){linkMode=false;linkFrom=null;$('toolLink').classList.remove('on');linkBar();renderVerdict()}
 function say(m){err=m;$('vtext').innerHTML='<b>'+esc(m)+'</b>';linkMsg(m);setTimeout(()=>{err='';renderVerdict()},2800)}
@@ -965,7 +979,7 @@ belt:[['name','Name','text'],['v','Speed','num','ft/min','How fast parts ride on
 src:[['on','Sits on conveyor','ref','belts'],['mode','How do parts arrive?','choice',[['line','A steady line, evenly spaced'],['rate','At a set number per minute']]],['rate','Parts per minute','num','/min','Only used for "set number per minute".','rate'],['pitch','Space from front of one part to front of next','num','ft','Part length plus the gap. The belt speed then sets the pace.','line'],['l','Part length','num','ft'],['pw','Part width','num','ft'],['c','Parts side by side','num','','2 means each set is two parts across.']],
 stn:[['name','Name','text'],['t','Time for one part','num','s','Include load and unload time if the machine does them.'],['heads','Machines side by side','num','','Copies of this machine sharing the work.'],['out','Finished parts go to','ref','xouts','A conveyor, bin, another machine, a nest or a loop. Choosing a machine or loop moves the part across directly, no robot needed. Leave empty if parts end here.'],['xt','Hand-off time','num','s','Time to move the part across to the next piece. Assumed 0.5 s.','xfer']],
 zone:[['name','Name','text'],['n','Straps per bundle','num','','Use 3 for 8 ft bundles, 5 for 10 ft and longer.'],['ts','Time per strap','num','s'],['v','Bundle speed through','num','ft/min'],['L','Bundle length','num','ft'],['out','Finished bundles go to','ref','xouts'],['xt','Hand-off time','num','s','','xfer']],
-dial:[['name','Name','text'],['n','Number of stations','num','','Count every position, including empty ones.','plain'],['ix','Time to index (move)','num','s','Time to turn one step.'],['st','Settle time after move','num','s'],['pr','Slowest station time','num','s','The longest job at any station sets the pace.','plain'],['stn','Station list (optional)','text','','Type Name:seconds, like Load:1.4, Press:3.0. This replaces the two boxes above.'],['pp','Parts per nest, self-loading','num','','Only used when nothing feeds this table. A robot or conveyor feeding it sets the parts instead.'],['shape','Shape','choice',[['ring','Round table'],['line','Straight line (chain or beam)'],['oval','Racetrack loop (synchronous conveyor)'],['rect','Rounded rectangle loop'],['L','L shape (open)'],['U','U shape (open)'],['path','Custom path (drag the points)']],'All stations move together, so the cycle is the slowest station plus the index time. Loops, L, U and custom shapes change the drawing only, not the timing.'],['closed','Path is a closed loop?','choice',[['0','No, parts travel from the first station to the last'],['1','Yes, it circles back']],'','custom'],['cr','Rounded corners (radius)','num','ft','0 keeps sharp corners.','path'],['out','Finished parts go to','ref','outs']],
+dial:[['name','Name','text'],['n','Number of stations','num','','Count every position, including empty ones.','plain'],['ix','Time to index (move)','num','s','Time to turn one step.'],['st','Settle time after move','num','s'],['pr','Slowest station time','num','s','The longest job at any station sets the pace.','plain'],['stn','Station list (optional)','text','','Type Name:seconds, like Load:1.4, Press:3.0. This replaces the two boxes above.'],['pp','Parts per nest, self-loading','num','','Only used when nothing feeds this table. A robot or conveyor feeding it sets the parts instead.'],['oc','Hand off from station number','num','','Only for a direct hand-off with no robot. Leave empty for the last station.','xfer'],['shape','Shape','choice',[['ring','Round table'],['line','Straight line (chain or beam)'],['oval','Racetrack loop (synchronous conveyor)'],['rect','Rounded rectangle loop'],['L','L shape (open)'],['U','U shape (open)'],['path','Custom path (drag the points)']],'All stations move together, so the cycle is the slowest station plus the index time. Loops, L, U and custom shapes change the drawing only, not the timing.'],['closed','Path is a closed loop?','choice',[['0','No, parts travel from the first station to the last'],['1','Yes, it circles back']],'','custom'],['cr','Rounded corners (radius)','num','ft','0 keeps sharp corners.','path'],['out','Finished parts go to','ref','outs']],
 robot:[['name','Name','text'],['j1f','Job 1: take from','ref','from','Put "unload" jobs first so a full machine gets emptied before it is loaded. To take from the middle of a conveyor, add a Stop there and pick it; for a mover loop pick its unload station.'],['j1t','Job 1: put on','ref','to'],['j1c','Job 1 time','num','s','Move, place and return. Waiting for parts is not counted.'],['j1n','Job 1 parts per move','num','','Picks this many parts one by one as they appear, then moves them together. Use 2 for a two-part nest.'],['j2f','Job 2: take from','ref','from'],['j2t','Job 2: put on','ref','to'],['j2c','Job 2 time','num','s'],['j2n','Job 2 parts per move','num',''],['j3f','Job 3: take from','ref','from'],['j3t','Job 3: put on','ref','to'],['j3c','Job 3 time','num','s'],['j3n','Job 3 parts per move','num','']],
 pick:[['name','Name','text'],['on','Picks from conveyor','ref','belts'],['at','Pick position along conveyor','num','ft','Or drag the gantry on the drawing.'],['dest','Places on stack','ref','stk'],['cyc','Pick-to-pick time','num','s','Time from one pick to the next pick.'],['rule','Which parts does it take?','choice',[['rr','Take turns with the other gantries'],['any','Whatever arrives first']]],['wt','If the stack is not ready when a panel arrives','choice',[['hold','Pick it up and wait with it'],['skip','Let it go by (only pick when the stack can take it)']],'']],
 stack:[['name','Name','text'],['n','Layers per stack','num','','Stack height = layers x thickness.'],['rel','When a stack is full','choice',[['alone','It leaves on its own'],['together','Wait, then all stacks leave together']]],['exd','Exit direction','choice',[['d','Down'],['u','Up'],['l','Left'],['r','Right']]],['exl','Exit lane length','num','ft'],['exv','Exit speed','num','ft/min'],['bl','Bundle length','num','ft'],['bw','Bundle width','num','ft'],['clr','Must move this far before the next stack drops','num','ft'],['out','Exit lane joins','ref','outs']],
@@ -975,9 +989,9 @@ nest:[['name','Name','text'],['out','Parts go to (optional)','ref','xouts','Hand
 gate:[['name','Name','text'],['on','On conveyor','ref','belts'],['type','What is it?','choice',[['stop','Stop: each part waits, then goes'],['esc','Escapement: lets parts out at a set pace'],['buf','Buffer zone: parts can pile up here']]],['at','Position along conveyor','num','ft','Where the stop or escapement is, or where the buffer zone starts. Or drag it on the drawing.'],['t','Wait time per part','num','s','Time the part is held. The next part then needs a moment to move up, so the real pace is a little slower.','gstop'],['t','Release every','num','s','One release (or burst) every this many seconds.','gesc'],['n','Parts per release','num','','1 lets one part out at a time. 2 lets two out together.','gesc'],['len','Length of the buffer zone','num','ft','Parts can wait anywhere along it. The results show how many fit.','gbuf'],['n','Hold until this many have gathered','num','','1 means parts are never held. 5 holds them until five have gathered, then lets all five go.','gbuf']],
 track:[['name','Name','text'],['movers','Movers or pallets on the loop','num','','More carriers means more parts in flight.'],['v','Carrier speed','num','ft/min'],['ml','Carrier length','num','ft'],['mw','Carrier width','num','ft'],['pp','Parts per carrier','num',''],['siding','Can others pass a stopped carrier?','choice',[['1','Yes: each one only stops where it needs work'],['0','No, they queue behind it (like a fixed conveyor)']]],['cr','Rounded corners (radius)','num','ft','0 keeps sharp corners. Larger bends the path smoothly.']],
 tst:[['name','Name','text'],['on','On loop','ref','trk'],['at','Position along loop','num','ft','Or drag the stop on the drawing.'],['role','What happens here?','choice',[['load','Parts are loaded'],['process','Work is done'],['unload','Parts leave']]],['t','Time at stop','num','s'],['heads','Stop positions','num','','Movers that can work here at once.'],['op','Operation name','text','','Stops with the same name are the same step. Movers use any free one.'],['out','Finished parts go to','ref','xouts','Hand the part straight to a conveyor, bin, machine or nest with no robot.','unload'],['xt','Hand-off time','num','s','','xfer'],['rate','Load at most','num','/min','0 means as fast as possible.','load']]};
-function isDirect(s){const t=s.out&&I(s.out);if(!t||t.k==='robot')return false;if(['stn','zone','dial'].includes(s.k))return t.k!=='belt'&&t.k!=='bin';return s.k==='nest'||s.k==='gate'||(s.k==='tst'&&s.role==='unload')}
+function isDirect(s){const t=s.out&&I(bs(s.out));if(!t||t.k==='robot')return false;if(['stn','zone','dial'].includes(s.k))return t.k!=='belt'&&t.k!=='bin'||(s.k==='dial'&&!!s.oc);return s.k==='nest'||s.k==='gate'||(s.k==='tst'&&s.role!=='load')}
 function xferOn(p){return isDirect(p)}
-function refOpts(kinds,self,key){const o=[['',/^j\d[ft]$/.test(key||'')||key==='rail'?'(none)':'(nothing: parts leave the machine here)']];scene.items.forEach(i=>{const jk=/^j\d([ft])$/.exec(key||'');if(i.id!==self&&kinds.includes(i.k)&&!(i.k==='tst'&&(jk&&!roleOk(i,jk[1])||key==='out'&&i.role!=='load'))&&!(i.k==='gate'&&(jk||key==='out')&&i.type==='buf'))o.push([i.id,(i.name||KIND[i.k])+' ('+i.id+')'])});
+function refOpts(kinds,self,key){const o=[['',/^j\d[ft]$/.test(key||'')||key==='rail'?'(none)':'(nothing: parts leave the machine here)']];scene.items.forEach(i=>{const jk=/^j\d([ft])$/.exec(key||'');if(i.id!==self&&kinds.includes(i.k)&&!(i.k==='tst'&&(jk&&!roleOk(i,jk[1])||key==='out'&&i.role==='unload'))&&!(i.k==='gate'&&(jk||key==='out')&&i.type==='buf')){o.push([i.id,(i.name||KIND[i.k])+' ('+i.id+')'+(i.k==='dial'&&(jk||key==='out')?(jk&&jk[1]==='f'?' - last station':' - first station'):'')]);if(i.k==='dial'&&(jk||key==='out')){const sp=C.dialSpec(i);for(let k=1;k<=sp.n;k++)o.push([i.id+'#'+k,(i.name||'Dial')+' - station '+k+(sp.names[k-1]?': '+sp.names[k-1]:'')+' ('+i.id+'#'+k+')'])}}});
  const gs=[...new Set(scene.items.map(i=>i.grp).filter(Boolean))];gs.forEach(g=>{if(scene.items.some(i=>i.grp===g&&kinds.includes(i.k)))o.push(['G:'+g,'Group '+g+' (all of them)'])});return o}
 function robotFields(p){const f=[['name','Name','text'],['rail','Rides on a linear rail','ref','rails','Leave this empty for a robot that works from one spot.'],['pos','Start position along the rail','num','ft','Or drag the robot along the rail.','rail'],['rw','Robot width along the rail','num','ft','Robots on one rail cannot overlap or pass each other.','rail']];
  let n=0;for(let k=1;k<=8;k++)if(p['j'+k+'f']||p['j'+k+'t'])n=k;
@@ -989,6 +1003,7 @@ function fieldsFor(p){if(p.k==='robot')return robotFields(p);const b=(F[p.k]||[]
  if(ROTK.includes(p.k))b.push(['ang','Turned by','num','degrees','Drag the round handle above it, or type an angle. Drawing only: timing is not affected.']);
  if(isFinalUnit(p))b.push(['exa','Where finished parts leave: direction','num','degrees','0 is right, 90 down, 180 left, 270 up. Or drag the OUT arrow around the unit. Drawing only, timing is not affected.']);
  if(p.k==='rail')b.splice(1,0,['_len','Length','num','ft','Or drag the end of the rail.']);
+ if(p.k==='belt')b.splice(1,0,['_len','Length','num','ft','Type a length, or drag the white dot at either end of the conveyor on the drawing. Drag the middle to move it.']);
  return b}
 /* ---------- side panel ---------- */
 function renderSide(){const b=$('sbody');$('tRes').className=tab==='res'?'on':'';$('tSet').className=tab==='set'?'on':'';
@@ -1028,7 +1043,7 @@ function renderSet(b){const p=I(sel[sel.length-1]);if(!p){b.innerHTML='<div clas
  if(sel.length===1&&p.k==='belt')h+=gateHtml(p);if(sel.length===1&&p.k==='gate'&&I(p.on))h+=gateHtml(I(p.on));if(sel.length===1&&p.k==='track')h+=loopHtml(p);if(sel.length===1&&(p.k==='belt'||p.k==='track'||isPathDial(p)))h+=ptHtml(p);
  h+='<div class="actions"><button class="btn pri" id="aWiz" style="flex-basis:100%">Add a step from here</button><button class="btn" id="aRot">Rotate 90°</button><button class="btn" id="aRL" title="Turn 15 degrees counter-clockwise ( [ )">&#8634; 15°</button><button class="btn" id="aRR" title="Turn 15 degrees clockwise ( ] )">&#8635; 15°</button><button class="btn" id="aDup">Copy</button><button class="btn" id="aSim">Select similar</button><button class="btn" id="aGrp">'+(p.grp?'Ungroup':'Group selected')+'</button><button class="btn" id="aDel" style="color:var(--bad)">Delete</button></div></div>';
  b.innerHTML=h;
- b.querySelectorAll('[data-k]').forEach(el=>{const key=el.dataset.k;const h=()=>{if(!editing){push();editing=true}let v=el.value;const f=fieldsFor(p).find(x=>x[0]===key);if(f&&f[2]==='num')v=v===''?'':+v;if(key==='_len'){const rl=I(sel[sel.length-1]);if(rl&&rl.pts&&v>0){const q=rl.pts[0],w=rl.pts[rl.pts.length-1],L=Math.hypot(w[0]-q[0],w[1]-q[1])||1;rl.pts[rl.pts.length-1]=[r1(q[0]+(w[0]-q[0])/L*v),r1(q[1]+(w[1]-q[1])/L*v)]}changed(false);return}if(key==='siding')v=+v;applyField(key,v);if(key==='shape'){const t=I(sel[sel.length-1]);scene.items.forEach(q=>{if(q.k==='dial'&&(sel.includes(q.id)||t&&t.grp&&q.grp===t.grp))dialShape(q)});}changed(false);if(el.tagName==='SELECT'&&(key==='mode'||key==='shape'||key==='closed'||key==='role'||key==='rail'||key==='type'||/^j\d[ft]$/.test(key)))renderSet($('sbody'))};el.addEventListener(el.tagName==='SELECT'?'change':'input',h);el.addEventListener('blur',()=>{editing=false})});
+ b.querySelectorAll('[data-k]').forEach(el=>{const key=el.dataset.k;const h=()=>{if(!editing){push();editing=true}let v=el.value;const f=fieldsFor(p).find(x=>x[0]===key);if(f&&f[2]==='num')v=v===''?'':+v;if(key==='_len'){const rl=I(sel[sel.length-1]);if(rl&&rl.k==='belt'&&rl.pts&&rl.pts.length>2&&v>0&&rl.len){const n=rl.pts.length,a=rl.pts[n-2],w=rl.pts[n-1],sg=Math.hypot(w[0]-a[0],w[1]-a[1])||1,nl=Math.max(.5,sg+(v-rl.len));rl.pts[n-1]=[r1(a[0]+(w[0]-a[0])/sg*nl),r1(a[1]+(w[1]-a[1])/sg*nl)]}else if(rl&&rl.pts&&v>0){const q=rl.pts[0],w=rl.pts[rl.pts.length-1],L=Math.hypot(w[0]-q[0],w[1]-q[1])||1;rl.pts[rl.pts.length-1]=[r1(q[0]+(w[0]-q[0])/L*v),r1(q[1]+(w[1]-q[1])/L*v)]}changed(false);return}if(key==='siding')v=+v;applyField(key,v);if(key==='shape'){const t=I(sel[sel.length-1]);scene.items.forEach(q=>{if(q.k==='dial'&&(sel.includes(q.id)||t&&t.grp&&q.grp===t.grp))dialShape(q)});}changed(false);if(el.tagName==='SELECT'&&(key==='mode'||key==='shape'||key==='closed'||key==='role'||key==='rail'||key==='type'||/^j\d[ft]$/.test(key)))renderSet($('sbody'))};el.addEventListener(el.tagName==='SELECT'?'change':'input',h);el.addEventListener('blur',()=>{editing=false})});
  if(sel.length===1&&p.k==='belt')gateBind(b,p);if(sel.length===1&&p.k==='gate'&&I(p.on))gateBind(b,I(p.on));if(sel.length===1&&p.k==='track')loopBind(b,p);if(sel.length===1&&(p.k==='belt'||p.k==='track'||isPathDial(p))){$('aPtAdd').onclick=()=>addPt(p);$('aPtDel').onclick=()=>delPt(p)}
  $('aWiz').onclick=wizOpen;$('aRot').onclick=()=>rotate(true);$('aRL').onclick=()=>rotate(true,-15);$('aRR').onclick=()=>rotate(true,15);$('aDup').onclick=dup;$('aDel').onclick=del;$('aSim').onclick=()=>{sel=scene.items.filter(i=>i.k===p.k).map(i=>i.id);render()};
  $('aGrp').onclick=()=>{push();if(p.grp){sel.forEach(id=>{const i=I(id);if(i)delete i.grp});scene.items.forEach(i=>{if(i.grp===p.grp)delete i.grp})}else if(sel.length>1){let g='A';const used=new Set(scene.items.map(i=>i.grp));while(used.has(g))g=String.fromCharCode(g.charCodeAt(0)+1);sel.forEach(id=>I(id).grp=g)}else say('Pick two or more pieces first (Shift-click, or Select similar).');changed(false);render()}}
@@ -1222,7 +1237,7 @@ function drawDial(d){const n=Math.max(2,Math.round(num(d.n,6))),D=sim&&sim.W.D[d
   else{ctx.beginPath();ctx.arc(c[0],c[1],cr*.6,0,7);ctx.fill();txt(String(k),c[0],c[1],Math.max(8,cr*V.s*.9),'#111','center','800')}})}
  {const ob=I(d.out);if(ob&&ob.k==='bin'){const u=dialCell(d,Math.max(2,Math.round(num(d.n,6)))-1);ctx.beginPath();ctx.moveTo(u[0],u[1]);ctx.lineTo(ob.x,ob.y);ctx.setLineDash([.6,.8]);ctx.strokeStyle='#4b4f57';ctx.lineWidth=1.5/V.s;ctx.stroke();ctx.setLineDash([])}}
  {const pth=isPathDial(d),ln=d.shape==='line';txt(d.name||KIND.dial,x,pth?y-.9:ln?y+4.2:y-.9,12,COL.txt);txt(r1(num(d.ix,0)+num(d.st,0)+sp.pr)+' s per turn',x,pth?y+.9:ln?y+5.7:y+.9,10,COL.dim,'center','500')}}
-function endpt(s){if(!s)return[0,0];if(s.k==='tst'||s.k==='gate')return ctr(s);if(s.k==='dial')return dialCell(s,Math.max(2,Math.round(num(s.n,6)))-1);if(s.k==='belt'){const b=s;if(!b.gp)return[0,0];const p=C.pt(b,b.len||0);return[p[0],p[1]]}return[s.x||0,s.y||0]}
+function endpt(s){if(!s)return[0,0];if(s.k==='tst'||s.k==='gate')return ctr(s);if(s.k==='dial')return dialCell(s,s.cell!=null?s.cell:Math.max(2,Math.round(num(s.n,6)))-1);if(s.k==='belt'){const b=s;if(!b.gp)return[0,0];const p=C.pt(b,b.len||0);return[p[0],p[1]]}return[s.x||0,s.y||0]}
 function startpt(s){if(s.k==='belt'&&s.gp){const p=C.pt(s,0);return[p[0],p[1]]}return endpt(s)}
 function drawRailRobot(r){const rl=I(r.rail);if(!rl||!rl.gp)return;const R=sim&&sim.W.R[r.id],x=R?R.x:num(r.pos,2),q=C.pt(rl,x),a=q[2]*Math.PI/180,w=num(r.rw,4),col=stCol(r.id);
  let ex=q[0],ey=q[1],nc=0;
@@ -1238,7 +1253,7 @@ function drawHeld(ex,ey,p,n){if(!n)return;const l=Math.min(3,Math.max(1,(p&&p.l)
 function drawRobot(r){if(r.rail&&I(r.rail)&&I(r.rail).k==='rail')return drawRailRobot(r);const R=sim&&sim.W.R[r.id],T=sim?sim.W.t:0,x=r.x,y=r.y,ease=t=>t*t*(3-2*t);let ex=x,ey=y,nc=0;
  if(R&&R.job&&R.src){const s=endpt(R.src);ex=s[0];ey=s[1];
   if(R.mode==='gather')nc=R.got.length;else if(R.mode==='wait')nc=R.part?Math.round(R.part.c||1):0;
-  else if(R.dst){const d=R.dst.k==='dial'?dialCell(R.dst,0):R.dst.k==='belt'?startpt(R.dst):endpt(R.dst),pp=Math.min(1,Math.max(0,(T-R.t0)/R.cyc)),f=pp<.5?ease(pp*2):1-ease((pp-.5)*2);ex=s[0]+(d[0]-s[0])*f;ey=s[1]+(d[1]-s[1])*f;nc=(!R.placed&&pp<.5+1e-9)?Math.round(R.part?R.part.c||1:1):0}}
+  else if(R.dst){const d=R.dst.k==='dial'?dialCell(R.dst,R.dst.cell!=null?R.dst.cell:0):R.dst.k==='belt'?startpt(R.dst):endpt(R.dst),pp=Math.min(1,Math.max(0,(T-R.t0)/R.cyc)),f=pp<.5?ease(pp*2):1-ease((pp-.5)*2);ex=s[0]+(d[0]-s[0])*f;ey=s[1]+(d[1]-s[1])*f;nc=(!R.placed&&pp<.5+1e-9)?Math.round(R.part?R.part.c||1:1):0}}
  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(ex,ey);ctx.strokeStyle='#8a8f98';ctx.lineWidth=.7;ctx.lineCap='round';ctx.stroke();ctx.lineCap='butt';
  ctx.beginPath();ctx.arc(x,y,1.7,0,7);ctx.fillStyle='#262a2e';ctx.fill();ctx.strokeStyle=stCol(r.id);ctx.lineWidth=2.5/V.s;ctx.stroke();
  ctx.fillStyle='#d8dadd';rrect(ex-.8,ey-.8,1.6,1.6,.3);ctx.fill();
@@ -1280,14 +1295,16 @@ function drawTst(t){const b=I(t.on);if(!b||!b.gp)return;const q=C.pt(b,num(t.at,
 function stColT(id,def){const s=sim&&sim.W.SB[id];return s==='work'?COL.ok:def}
 function arrow(x0,y0,x1,y1,col,dash){const dx=x1-x0,dy=y1-y0,L=Math.hypot(dx,dy);if(L<.5)return;const ux=dx/L,uy=dy/L,hx=x1-ux*1.2,hy=y1-uy*1.2;ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(hx,hy);if(dash)ctx.setLineDash([.7,.7]);ctx.strokeStyle=col;ctx.lineWidth=1.8/V.s;ctx.stroke();ctx.setLineDash([]);
  ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(hx-uy*.55,hy+ux*.55);ctx.lineTo(hx+uy*.55,hy-ux*.55);ctx.closePath();ctx.fillStyle=col;ctx.fill()}
-function resolveSpec(s){if(!s)return[];if(String(s).startsWith('G:'))return scene.items.filter(i=>i.grp===s.slice(2));const i=I(s);return i?[i]:[]}
-function srcPt(i){if(i.k==='tst'||i.k==='gate')return ctr(i);return i.k==='dial'?dialCell(i,Math.max(2,Math.round(num(i.n,6)))-1):i.k==='belt'?(i.gp?C.pt(i,i.len).slice(0,2):[0,0]):[i.x||0,i.y||0]}
-function dstPt(i){if(i.k==='tst'||i.k==='gate')return ctr(i);return i.k==='dial'?dialCell(i,0):i.k==='belt'?(i.gp?C.pt(i,0).slice(0,2):[0,0]):[i.x||0,i.y||0]}
+function bs(x){return String(x||'').split('#')[0]}
+function cellN(x){return String(x||'').includes('#')?Math.max(1,Math.round(+String(x).split('#')[1])||1):0}
+function resolveSpec(s){if(!s)return[];if(String(s).startsWith('G:'))return scene.items.filter(i=>i.grp===s.slice(2));const i=I(bs(s));if(!i)return[];return cellN(s)?[Object.assign({},i,{cell:cellN(s)-1})]:[i]}
+function srcPt(i){if(i.k==='tst'||i.k==='gate')return ctr(i);return i.k==='dial'?dialCell(i,i.cell!=null?i.cell:Math.max(2,Math.round(num(i.n,6)))-1):i.k==='belt'?(i.gp?C.pt(i,i.len).slice(0,2):[0,0]):[i.x||0,i.y||0]}
+function dstPt(i){if(i.k==='tst'||i.k==='gate')return ctr(i);return i.k==='dial'?dialCell(i,i.cell!=null?i.cell:0):i.k==='belt'?(i.gp?C.pt(i,0).slice(0,2):[0,0]):[i.x||0,i.y||0]}
 function drawFlows(){const FC='#6f747c';scene.items.forEach(r=>{if(r.k!=='robot')return;const rp=r.rail?ctr(r):[r.x,r.y];C.jobs(r).forEach(j=>{resolveSpec(j.f).forEach(s=>{const p=srcPt(s);arrow(p[0],p[1],rp[0],rp[1],FC,true)});resolveSpec(j.t).forEach(d=>{const p=dstPt(d);arrow(rp[0],rp[1],p[0],p[1],COL.acc,true)})})});
- scene.items.forEach(u=>{if(isDirect(u)){const a=srcPt(u),d=dstPt(I(u.out));arrow(a[0],a[1],d[0],d[1],COL.acc,true);const R=sim&&sim.W.R['~'+u.id];if(R&&R.job&&R.part&&!R.placed){const pp=Math.min(1,Math.max(0,(sim.W.t-R.t0)/R.cyc)),f=Math.min(1,pp/.5),f2=f*f*(3-2*f);drawHeld(a[0]+(d[0]-a[0])*f2,a[1]+(d[1]-a[1])*f2,R.part,Math.round(R.part.c||1))}}});
+ scene.items.forEach(u=>{if(isDirect(u)){const a=srcPt(u.k==='dial'&&u.oc?Object.assign({},u,{cell:u.oc-1}):u),dd=resolveSpec(u.out)[0],d=dstPt(dd);arrow(a[0],a[1],d[0],d[1],COL.acc,true);const R=sim&&sim.W.R['~'+u.id];if(R&&R.job&&R.part&&!R.placed){const pp=Math.min(1,Math.max(0,(sim.W.t-R.t0)/R.cyc)),f=Math.min(1,pp/.5),f2=f*f*(3-2*f);drawHeld(a[0]+(d[0]-a[0])*f2,a[1]+(d[1]-a[1])*f2,R.part,Math.round(R.part.c||1))}}});
  scene.items.forEach(u=>{if((u.k==='stn'||u.k==='zone')&&u.out){const b=I(u.out);if(b&&b.k==='bin')arrow(u.x,u.y,b.x,b.y,'#6f747c',true)}})}
 function isFinalUnit(i){if(i.k==='src'||i.k==='bin'||i.k==='pick'||i.k==='tst'||i.k==='gate'||i.k==='nest'||i.k==='robot'||i.k==='stack'||i.k==='track'||i.k==='rail')return false;
- const usedByRobot=scene.items.some(r=>r.k==='robot'&&C.jobs(r).some(j=>resolveSpec(j.f).includes(i)));if(usedByRobot)return false;
+ const usedByRobot=scene.items.some(r=>r.k==='robot'&&C.jobs(r).some(j=>resolveSpec(j.f).some(x=>x.id===i.id)));if(usedByRobot)return false;
  if(i.k==='belt')return !i.to&&!scene.items.some(p=>p.k==='pick'&&p.on===i.id)&&!scene.items.some(b=>b.k==='stack'&&b.out===i.id&&false);
  return !i.out}
 function exitInfo(i){let x,y,ang=0,cx=0,cy=0;const ea=i.exa!=null&&i.exa!==''&&isFinite(+i.exa)?+i.exa*Math.PI/180:(ROTK.includes(i.k)&&i.ang?+i.ang*Math.PI/180:null);
@@ -1316,11 +1333,11 @@ function draw(){const d=size();ctx.setTransform(d,0,0,d,0,0);ctx.fillStyle=COL.b
  scene.items.forEach(i=>{if(i.k==='robot')drawRobot(i)});
  scene.items.forEach(i=>{if(i.grp){const c=ctr(i),o=i.k==='dial'?dialR(i):3;if(i.k!=='dial'){const p=i.k==='belt'?C.pt(i,0):[c[0],c[1]];}}});
  drawFinals();drawRotHandle();drawGuides(x0,y0,W,H);
- if(linkFrom){const f=I(linkFrom);if(f){const bb=bbox(f);ctx.strokeStyle=COL.acc;ctx.lineWidth=3/V.s;ctx.strokeRect(bb[0],bb[1],bb[2]-bb[0],bb[3]-bb[1])}}
+ if(linkFrom){const f=I(bs(linkFrom));if(f){if(cellN(linkFrom)&&f.k==='dial'){const c=dialCell(f,cellN(linkFrom)-1);ctx.strokeStyle=COL.acc;ctx.lineWidth=3/V.s;ctx.beginPath();ctx.arc(c[0],c[1],dialCR(f)+.7,0,7);ctx.stroke()}else{const bb=bbox(f);ctx.strokeStyle=COL.acc;ctx.lineWidth=3/V.s;ctx.strokeRect(bb[0],bb[1],bb[2]-bb[0],bb[3]-bb[1])}}}
  /* limit flag */
  if(ana&&ana.bottleneck&&ana.status!=='ok'){const b=I(ana.bottleneck);if(b){const c=b.k==='dial'?[b.x,b.y]:b.k==='pick'||b.k==='tst'?ctr(b):[b.x,b.y];const off=b.k==='dial'?(b.shape==='line'?-dialCR(b)-5.5:-dialR(b)-dialCR(b)-3.2):-6.4;txt('LIMIT',c[0],c[1]+off,11,ana.status==='fail'?COL.bad:COL.tight,'center','800')}}
  sel.forEach(id=>{const i=I(id);if(!i)return;ctx.strokeStyle='#fff';ctx.lineWidth=2/V.s;ctx.setLineDash([.8,.6]);
-  if(i.pts){const bb=bbox(i);ctx.strokeRect(bb[0],bb[1],bb[2]-bb[0],bb[3]-bb[1]);ctx.setLineDash([]);if(sel.length===1){i.pts.forEach((p,pj)=>{const on=selPt&&selPt.id===i.id&&selPt.i===pj;ctx.beginPath();ctx.arc(p[0],p[1],on?1.5:1.1,0,7);ctx.fillStyle=on?COL.acc:'#fff';ctx.fill();ctx.strokeStyle=COL.acc;ctx.lineWidth=2/V.s;ctx.stroke()})}}
+  if(i.pts){if((i.k==='belt'||i.k==='rail')&&sel.length===1&&i.gp&&i.len){const m=C.pt(i,i.len/2);txtB(r1(i.len)+' ft  (drag the dots to resize)',m[0],m[1]-(i.w||2)/2-2.4,11,COL.acc,'700')}const bb=bbox(i);ctx.strokeRect(bb[0],bb[1],bb[2]-bb[0],bb[3]-bb[1]);ctx.setLineDash([]);if(sel.length===1){i.pts.forEach((p,pj)=>{const on=selPt&&selPt.id===i.id&&selPt.i===pj;ctx.beginPath();ctx.arc(p[0],p[1],on?1.5:1.1,0,7);ctx.fillStyle=on?COL.acc:'#fff';ctx.fill();ctx.strokeStyle=COL.acc;ctx.lineWidth=2/V.s;ctx.stroke()})}}
   else{const bb=bbox(i);ctx.strokeRect(bb[0],bb[1],bb[2]-bb[0],bb[3]-bb[1]);ctx.setLineDash([])}});
  ctx.setLineDash([]);
  $('clock').textContent=sim?'Time '+fmtT(sim.W.t)+'  ·  Out '+Math.round(sim.W.out)+'  ·  '+r1(sim.rate())+'/min':''}
@@ -1340,7 +1357,8 @@ const ptrs=new Map();let drag=null,pinch=null;
 cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
  if(ptrs.size===2){const a=[...ptrs.values()];pinch={d:Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]),s:V.s,cx:(a[0][0]+a[1][0])/2,cy:(a[0][1]+a[1][1])/2,wx:0,wy:0};const r=cv.getBoundingClientRect();pinch.wx=(pinch.cx-r.left-V.ox)/V.s;pinch.wy=(pinch.cy-r.top-V.oy)/V.s;drag=null;return}
  const[wx,wy]=toW(e);
- if(linkMode){const h=hit(wx,wy);if(h){if(!linkFrom){linkFrom=h.id;linkBar();}else if(h.id!==linkFrom){const f=linkFrom;linkFrom=null;linkMode=false;$('toolLink').classList.remove('on');linkBar();connect(f,h.id)}}return}
+ if(linkMode){let h=hit(wx,wy);if(h){if(h.k==='dial'){const n=Math.max(2,Math.round(num(h.n,6)));let bk=0,bd=1e9;for(let k=0;k<n;k++){const c=dialCell(h,k),dd=Math.hypot(c[0]-wx,c[1]-wy);if(dd<bd){bd=dd;bk=k}}h=Object.assign({},h,{id:h.id+'#'+(bk+1)})}
+  if(!linkFrom){linkFrom=h.id;linkBar();}else if(h.id!==linkFrom){const f=linkFrom;linkFrom=null;linkMode=false;$('toolLink').classList.remove('on');linkBar();connect(f,h.id)}}return}
  {const rh=rotHandle();if(rh&&Math.hypot(rh.x-wx,rh.y-wy)<14*TP/V.s){const its=sel.map(I).filter(Boolean),c=rotCenter(its);if(c){push();drag={mode:'rot',its,st:its.map(rotSnap),c,a0:Math.atan2(wy-c[1],wx-c[0]),deg:0};dragging=true;return}}}
  {const fu=scene.items.find(i=>isFinalUnit(i)&&(sel.includes(i.id)||!sel.length||true)&&(()=>{const e=exitInfo(i);return e&&Math.hypot(e.x1-wx,e.y1-wy)<12*TP/V.s})());if(fu){sel=[fu.id];push();drag={mode:'exit',it:fu};dragging=true;tab='set';renderSide();return}}
  if(sel.length===1){const s=I(sel[0]);if(s&&s.pts){const hp=s.pts.findIndex(p=>Math.hypot(p[0]-wx,p[1]-wy)<14*TP/V.s);if(hp>=0){selPt={id:s.id,i:hp};push();drag={mode:'pt',it:s,i:hp};dragging=true;return}}}
@@ -1352,7 +1370,7 @@ cv.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(
  if(pinch&&ptrs.size>=2){const a=[...ptrs.values()],d=Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]);V.s=Math.max(1,Math.min(60,pinch.s*d/pinch.d));const r=cv.getBoundingClientRect();V.ox=(a[0][0]+a[1][0])/2-r.left-pinch.wx*V.s;V.oy=(a[0][1]+a[1][1])/2-r.top-pinch.wy*V.s;return}
  if(!drag)return;const[wx,wy]=toW(e);
  if(drag.mode==='pan'){V.ox=drag.ox+e.clientX-drag.sx;V.oy=drag.oy+e.clientY-drag.sy}
- else if(drag.mode==='rot'){let d=(Math.atan2(wy-drag.c[1],wx-drag.c[0])-drag.a0)*180/Math.PI;d=((d%360)+540)%360-180;d=e.shiftKey?Math.round(d):Math.round(d/5)*5;drag.deg=d;drag.its.forEach((i,k)=>rotApply(i,drag.st[k],d,drag.c[0],drag.c[1]));geoAll()}
+ else if(drag.mode==='rot'){let d=(Math.atan2(wy-drag.c[1],wx-drag.c[0])-drag.a0)*180/Math.PI;d=((d%360)+540)%360-180;d=e.shiftKey?Math.round(d/5)*5:Math.round(d);drag.deg=d;drag.its.forEach((i,k)=>rotApply(i,drag.st[k],d,drag.c[0],drag.c[1]));geoAll()}
  else if(drag.mode==='exit'){const e=exitInfo(drag.it);if(e){let d=Math.atan2(wy-e.cy,wx-e.cx)*180/Math.PI;d=Math.round(d/5)*5;[0,90,180,-90,-180].forEach(s=>{if(Math.abs(d-s)<=10)d=s});d=((d%360)+360)%360;drag.it.exa=d}}
  else if(drag.mode==='pt'){drag.it.pts[drag.i]=[r1(wx),r1(wy)];dragging=true;geoAll()}
  else if(drag.mode==='move'){let dx=wx-drag.wx,dy=wy-drag.wy;if(!drag.moved&&Math.hypot(dx,dy)*V.s<4)return;if(!drag.moved){push();drag.moved=true;dragging=true;drag.b0=selBox()}
