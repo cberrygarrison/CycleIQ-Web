@@ -133,6 +133,7 @@ details.g input{width:100%;background:#0c0d0e;border:1px solid var(--line);borde
   <button class="btn" id="bDef" title="Starting values used when you do not give one">Defaults</button>
   <button class="btn" id="bSum">Summary</button>
   <button class="btn" id="bSave">My applications</button>
+  <button class="btn" id="bBg">Background</button>
   <span class="sp"></span>
 </header>
  <div id="verdict">
@@ -177,6 +178,19 @@ details.g input{width:100%;background:#0c0d0e;border:1px solid var(--line);borde
 <details class="g" id="aiG"><summary>Use a free Google AI key (works without any login)</summary><small>Get a key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. The key stays in this browser. Only your description is sent to Google. Free keys have daily limits and Google's free-tier terms may let it use the text, so check them before typing confidential customer details. This only works in the downloaded copy of the page, not inside Claude.</small><input id="aiKey" type="password" placeholder="Paste key" autocomplete="off"><input id="aiModel" type="text" placeholder="Model name (default gemini-2.5-flash)"><div class="actions"><button class="btn" id="aiKeySave">Save key</button><button class="btn" id="aiKeyDel">Remove key</button></div></details>
 <div class="err" id="aiErr"></div><div class="actions"><button class="btn pri" id="aiNew">Build new machine</button><button class="btn" id="aiChg">Change my current machine</button><button class="btn" data-close>Cancel</button></div></div></div>
 <div class="modal" id="mDef"><div class="sheet" style="max-width:520px"><h2>Starting values</h2><p>Used whenever a value is not given, in the describe box, Add a step or a new piece. They show as assumed until you type a real number. Saved in this browser; copy them to share with your team.</p><div id="defBody"></div><textarea id="defText" style="min-height:70px"></textarea><div class="err" id="defErr"></div><div class="actions"><button class="btn" id="defCopy">Copy</button><button class="btn" id="defUse">Use pasted</button><button class="btn" id="defReset">Reset</button><button class="btn pri" data-close>Done</button></div></div></div>
+<div class="modal" id="mBg"><div class="sheet" style="max-width:520px"><h2>Background layout</h2><p>Show a floor plan or machine layout behind your drawing so you can place conveyors and machines on top of it. It never affects the numbers.</p>
+<div class="fld"><div id="bgInfo" style="margin-bottom:8px"></div><div class="actions"><button class="btn pri" id="bgPick">Choose DXF, PDF or image</button></div><input id="bgFile" type="file" accept=".dxf,.dwg,.pdf,.png,.jpg,.jpeg,.gif,.webp,.svg" style="display:none"><small>DXF shows crisp lines. PDF uses page 1 (pick another page below). DWG: save it as DXF from your CAD program first.</small><div id="bgErr" style="color:var(--bad);margin-top:6px"></div></div>
+<div id="bgCtl" style="display:none">
+<div class="fld"><label><input type="checkbox" id="bgShow"> Show the background</label></div>
+<div class="fld" id="bgUnitRow"><label>Drawing units (DXF)</label><div class="row"><select id="bgUnit"><option value="in">inches</option><option value="mm">millimetres</option><option value="cm">centimetres</option><option value="m">metres</option><option value="ft">feet</option></select></div><small>Sets the size from the file's own units. If it looks the wrong size, change this or the width below.</small></div>
+<div class="fld"><label>Real width of the background</label><div class="row"><input id="bgW" type="number" min="0.1" step="any" inputmode="decimal"><span>ft</span></div><small>Type a distance you know: the full width of the plan in feet. Everything scales to match.</small></div>
+<div class="fld"><label>Rotate</label><div class="row"><input id="bgRot" type="number" step="any" inputmode="decimal"><span>degrees</span></div></div>
+<div class="fld"><label>Position (top left corner)</label><div class="row"><input id="bgX" type="number" step="any" inputmode="decimal"><input id="bgY" type="number" step="any" inputmode="decimal"><span>ft</span></div></div>
+<div class="fld"><label>How strong</label><div class="row"><input id="bgOp" type="range" min="5" max="100" step="5" style="flex:1"></div></div>
+<div class="fld" id="bgInvRow"><label><input type="checkbox" id="bgInv"> Flip light and dark (white drawings become dark)</label></div>
+<div class="fld" id="bgPageRow"><label>PDF page</label><div class="row"><input id="bgPage" type="number" min="1" step="1" value="1" inputmode="numeric"></div></div>
+<div class="actions"><button class="btn" id="bgMoveB">Drag to move it</button><button class="btn" id="bgCenter">Centre on screen</button><button class="btn" id="bgZero">Put corner at 0, 0</button><button class="btn" id="bgRemove">Remove</button></div></div>
+<div class="actions" style="margin-top:12px"><button class="btn" data-close>Close</button></div></div></div>
 <div class="modal" id="mLoop"><div class="sheet" style="max-width:420px"><h2>New mover loop / asynchronous conveyor loop</h2><p>Carriers (movers or pallets) circle the loop and each one only stops at the stations it needs. A long station does not hold up the short ones.</p><div class="fld"><label>How many stations?</label><div class="row"><input id="loopN" type="number" min="2" max="14" step="1" inputmode="numeric" value="5"></div><small>Counting load and unload. Add, remove or move stations any time in Settings.</small></div><div class="actions"><button class="btn pri" id="loopGo">Add loop</button><button class="btn" data-close>Cancel</button></div></div></div>
 <div class="modal" id="mTools"><div class="sheet" style="max-width:520px"><h2>Add a piece</h2><div class="tgrid" id="toolGrid"></div><div class="actions"><button class="btn" data-close>Close</button></div></div></div>
 <div class="modal" id="mSum"><div class="sheet" id="sumSheet" style="max-width:820px"></div></div>
@@ -796,6 +810,7 @@ if (typeof module !== 'undefined') module.exports = G.CycleIQ;
 const C=window.CycleIQ, num=C.num, $=id=>document.getElementById(id);
 const COL={bg:'#050506',grid:'#121316',belt:'#1b1d21',beltEdge:'#34373d',txt:'#e9e9e6',dim:'#7d8189',part:'#ececea',bundle:'#ffb04d',mover:'#46d9c0',ok:'#3ddc84',bad:'#ff5d5d',idle:'#4a4e55',acc:'#ff8a3d',tight:'#ffd23f',box:'#16181b'};
 let linkMode=false,linkFrom=null;
+let bg=null,bgMove=false;
 let scene={target:10,items:[]}, sel=[], sim=null, ana=null, cmp=null, speed=4, playing=true, tab='res', dragging=false, hist=[], redo=[], editing=false, err='';
 speed=4;
 const V={s:8,ox:60,oy:60};
@@ -1385,6 +1400,7 @@ function drawFinals(){scene.items.forEach(i=>{if(!isFinalUnit(i))return;const e=
 function draw(){const d=size();ctx.setTransform(d,0,0,d,0,0);ctx.fillStyle=COL.bg;ctx.fillRect(0,0,cv.width,cv.height);ctx.setTransform(d*V.s,0,0,d*V.s,d*V.ox,d*V.oy);
  const W=cv.clientWidth/V.s,H=cv.clientHeight/V.s,x0=-V.ox/V.s,y0=-V.oy/V.s;
  if(V.s>3){ctx.fillStyle='#17191c';const g=V.s>10?2:5,r=1.2/V.s;for(let x=Math.floor(x0/g)*g;x<x0+W;x+=g)for(let y=Math.floor(y0/g)*g;y<y0+H;y+=g)ctx.fillRect(x-r,y-r,2*r,2*r)}
+ drawBg();
  scene.items.forEach(i=>{if(i.k==='belt'||i.k==='track')drawBelt(i)});
  scene.items.forEach(i=>{if(i.k==='rail')drawRail(i)});
  if(sim&&!dragging)sim.LN.forEach(b=>drawBelt(b,true));
@@ -1425,6 +1441,7 @@ const ptrs=new Map();let drag=null,pinch=null;
 cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
  if(ptrs.size===2){const a=[...ptrs.values()];pinch={d:Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]),s:V.s,cx:(a[0][0]+a[1][0])/2,cy:(a[0][1]+a[1][1])/2,wx:0,wy:0};const r=cv.getBoundingClientRect();pinch.wx=(pinch.cx-r.left-V.ox)/V.s;pinch.wy=(pinch.cy-r.top-V.oy)/V.s;drag=null;return}
  const[wx,wy]=toW(e);
+ if(bgMove&&bg){drag={mode:'bg',sx:wx,sy:wy,x:bg.x,y:bg.y};return}
  if(linkMode){let h=hit(wx,wy);if(h){if(h.k==='dial'){const n=Math.max(2,Math.round(num(h.n,6)));let bk=0,bd=1e9;for(let k=0;k<n;k++){const c=dialCell(h,k),dd=Math.hypot(c[0]-wx,c[1]-wy);if(dd<bd){bd=dd;bk=k}}h=Object.assign({},h,{id:h.id+'#'+(bk+1)})}
   if(!linkFrom){linkFrom=h.id;linkBar();}else if(h.id!==linkFrom){const f=linkFrom;linkFrom=null;linkMode=false;$('toolLink').classList.remove('on');linkBar();connect(f,h.id)}}return}
  {const rh=rotHandle();if(rh&&Math.hypot(rh.x-wx,rh.y-wy)<14*TP/V.s){const its=sel.map(I).filter(Boolean),c=rotCenter(its);if(c){push();drag={mode:'rot',its,st:its.map(rotSnap),c,a0:Math.atan2(wy-c[1],wx-c[0]),deg:0,abs0:its.length===1?curAng(its[0]):null,abs:null};dragging=true;return}}}
@@ -1439,6 +1456,7 @@ cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set
 cv.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,[e.clientX,e.clientY]);
  if(pinch&&ptrs.size>=2){const a=[...ptrs.values()],d=Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]);V.s=Math.max(1,Math.min(60,pinch.s*d/pinch.d));const r=cv.getBoundingClientRect();V.ox=(a[0][0]+a[1][0])/2-r.left-pinch.wx*V.s;V.oy=(a[0][1]+a[1][1])/2-r.top-pinch.wy*V.s;return}
  if(!drag)return;const[wx,wy]=toW(e);
+ if(drag.mode==='bg'){bg.x=r1(drag.x+wx-drag.sx);bg.y=r1(drag.y+wy-drag.sy);return}
  if(drag.mode==='pan'){V.ox=drag.ox+e.clientX-drag.sx;V.oy=drag.oy+e.clientY-drag.sy}
  else if(drag.mode==='rot'){let d=(Math.atan2(wy-drag.c[1],wx-drag.c[0])-drag.a0)*180/Math.PI;d=((d%360)+540)%360-180;if(drag.abs0!=null){let t=normA(drag.abs0+d);t=magA(e.shiftKey?Math.round(t/5)*5:Math.round(t));drag.abs=t;d=t-drag.abs0}else d=e.shiftKey?Math.round(d/5)*5:Math.round(d);drag.deg=d;drag.its.forEach((i,k)=>rotApply(i,drag.st[k],d,drag.c[0],drag.c[1]));geoAll()}
  else if(drag.mode==='exit'){const e=exitInfo(drag.it);if(e){let d=Math.atan2(wy-e.cy,wx-e.cx)*180/Math.PI;d=Math.round(d/5)*5;[0,90,180,-90,-180].forEach(s=>{if(Math.abs(d-s)<=10)d=s});d=((d%360)+360)%360;drag.it.exa=d}}
@@ -1452,7 +1470,7 @@ cv.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(
  else if(drag.mode==='move'){let dx=wx-drag.wx,dy=wy-drag.wy;if(!drag.moved&&Math.hypot(dx,dy)*V.s<4)return;if(!drag.moved){push();drag.moved=true;dragging=true;drag.b0=selBox()}
   if(snapOn&&!e.altKey&&drag.b0){const g=snapAlign(drag.b0,dx,dy);dx=g.dx;dy=g.dy;drag.guides=g.guides}else drag.guides=null;
   drag.st.forEach(s=>{const i=s.i;if(s.pts){i.pts=s.pts.map(p=>[r1(p[0]+dx),r1(p[1]+dy)])}else if(i.k==='robot'&&i.rail){const b=I(i.rail);if(b&&b.gp)i.pos=r1(C.near(b,wx,wy))}else if(i.k==='pick'||i.k==='tst'){const b=I(i.on);if(b&&b.gp)i.at=r1(C.near(b,wx,wy))}else if(i.k==='gate'){const b=I(i.on);if(b&&b.gp){const l=i.type==='buf'?num(i.len,6):0;i.at=r1(Math.max(0,Math.min(Math.max(0,b.len-l),C.near(b,wx,wy)-l/2)))}}else if(i.x!=null){i.x=r1(s.x+dx);i.y=r1(s.y+dy)}});geoAll()}});
-function endp(e){const tapSel=drag&&drag.mode==='move'&&!drag.moved&&e.type==='pointerup',tapEmpty=drag&&drag.mode==='pan'&&e.type==='pointerup'&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)<6;setTimeout(()=>{if(tapSel)showSel();else if(tapEmpty&&PH.matches)sideOpen(false)},0);ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(drag&&(drag.mode==='move'&&drag.moved||drag.mode==='pt'||drag.mode==='seg'||drag.mode==='exit'||drag.mode==='rot')){dragging=false;changed(false);if(tab==='set')renderSide()}else dragging=false;if(!ptrs.size)drag=null}
+function endp(e){if(drag&&drag.mode==='bg')bgSave();const tapSel=drag&&drag.mode==='move'&&!drag.moved&&e.type==='pointerup',tapEmpty=drag&&drag.mode==='pan'&&e.type==='pointerup'&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)<6;setTimeout(()=>{if(tapSel)showSel();else if(tapEmpty&&PH.matches)sideOpen(false)},0);ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(drag&&(drag.mode==='move'&&drag.moved||drag.mode==='pt'||drag.mode==='seg'||drag.mode==='exit'||drag.mode==='rot')){dragging=false;changed(false);if(tab==='set')renderSide()}else dragging=false;if(!ptrs.size)drag=null}
 cv.addEventListener('dblclick',e=>{const[wx,wy]=toW(e),h=hit(wx,wy);if(h&&h.pts&&(h.k==='belt'||h.k==='track'||isPathDial(h))&&sel.length===1&&sel[0]===h.id)insertPtAt(h,wx,wy)});
 cv.addEventListener('pointerup',endp);cv.addEventListener('pointercancel',endp);
 cv.addEventListener('wheel',e=>{e.preventDefault();const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,wx=(mx-V.ox)/V.s,wy=(my-V.oy)/V.s;V.s=Math.max(1,Math.min(60,V.s*(e.deltaY<0?1.15:1/1.15)));V.ox=mx-wx*V.s;V.oy=my-wy*V.s},{passive:false});
@@ -1526,6 +1544,69 @@ $('qbText').addEventListener('keydown',e=>{if(e.key==='Enter')$('qbGo').click()}
 function undo(){if(!hist.length)return say('Nothing to undo.');redo.push(snap());scene=JSON.parse(hist.pop());sel=[];changed(false);render();say('Undone. Press Redo to bring it back.')}
 function redoF(){if(!redo.length)return say('Nothing to redo.');hist.push(snap());scene=JSON.parse(redo.pop());sel=[];changed(false);render();say('Redone.')}
 $('bUndo').onclick=undo;$('bRedo').onclick=redoF;
+/* ---- Background layer: DXF, PDF, image ---- */
+function bgLoadSaved(){try{const t=localStorage.getItem('cycleiq-bg');if(t){bg=JSON.parse(t);bgPrep()}}catch(e){bg=null}}
+function bgSave(){try{const o=Object.assign({},bg);delete o._p;delete o._img;delete o._inv;delete o._pdf;localStorage.setItem('cycleiq-bg',JSON.stringify(o));return true}catch(e){return false}}
+function bgPrep(){if(!bg)return;bg._p=null;bg._inv=null;if(bg.kind==='dxf'&&bg.paths){const P=new Path2D();bg.paths.forEach(a=>{P.moveTo(a[0],a[1]);for(let k=2;k+1<a.length;k+=2)P.lineTo(a[k],a[k+1])});bg._p=P}
+ else if(bg.kind==='img'&&bg.url&&!bg._img){const im=new Image();im.onload=()=>{bg._img=im;bgInv();draw()};im.src=bg.url}else if(bg._img)bgInv()}
+function bgInv(){if(!bg||!bg._img)return;const c=document.createElement('canvas');c.width=bg.w;c.height=bg.h;const x=c.getContext('2d');x.drawImage(bg._img,0,0,bg.w,bg.h);if(bg.inv){x.globalCompositeOperation='difference';x.fillStyle='#fff';x.fillRect(0,0,bg.w,bg.h)}bg._inv=c}
+function drawBg(){if(!bg||!bg.on)return;ctx.save();ctx.globalAlpha=Math.max(.05,Math.min(1,bg.op==null?.5:bg.op));ctx.translate(bg.x,bg.y);ctx.rotate((bg.rot||0)*Math.PI/180);ctx.scale(bg.s,bg.s);
+ if(bg.kind==='dxf'&&bg._p){ctx.lineWidth=1.1/(V.s*bg.s);ctx.strokeStyle='#5b86c9';ctx.lineJoin='round';ctx.stroke(bg._p)}
+ else if(bg._inv){ctx.imageSmoothingEnabled=true;ctx.drawImage(bg._inv,0,0,bg.w,bg.h)}
+ if(bgMove){ctx.strokeStyle='#ffb04d';ctx.lineWidth=2/(V.s*bg.s);ctx.setLineDash([6/(V.s*bg.s),4/(V.s*bg.s)]);ctx.strokeRect(0,0,bg.w,bg.h)}ctx.restore()}
+/* DXF */
+function parseDxf(text){if(/^\s*AutoCAD Binary DXF/.test(text))throw new Error('This is a binary DXF. In your CAD program save it as an ASCII DXF (R12 or 2000 works well).');
+ const L=text.split(/\r?\n/),pr=[];for(let i=0;i+1<L.length;i+=2)pr.push([parseInt(L[i].trim(),10),L[i+1].trim()]);if(!pr.length||isNaN(pr[0][0]))throw new Error('That does not look like a DXF file.');
+ let units=0;for(let i=0;i<pr.length-1;i++)if(pr[i][0]===9&&pr[i][1]==='$INSUNITS'){units=parseInt(pr[i+1][1],10)||0;break}
+ const secs={};for(let i=0;i<pr.length;i++)if(pr[i][0]===0&&pr[i][1]==='SECTION'&&pr[i+1]){const nm=pr[i+1][1];let j=i+2;while(j<pr.length&&!(pr[j][0]===0&&pr[j][1]==='ENDSEC'))j++;secs[nm]=pr.slice(i+2,j);i=j}
+ const split=a=>{const out=[];let c=null;a.forEach(p=>{if(p[0]===0){c={t:p[1],p:[]};out.push(c)}else if(c)c.p.push(p)});return out};
+ const blocks={};if(secs.BLOCKS){let cur=null;split(secs.BLOCKS).forEach(e=>{if(e.t==='BLOCK'){const n=e.p.find(q=>q[0]===2);cur=blocks[n?n[1]:'']=[]}else if(e.t==='ENDBLK')cur=null;else if(cur)cur.push(e)})}
+ const out=[];let pts=0;const F=(e,c,d)=>{const q=e.p.find(x=>x[0]===c);return q?parseFloat(q[1]):d},A=(e,c)=>e.p.filter(x=>x[0]===c).map(x=>parseFloat(x[1]));
+ const M0=[1,0,0,1,0,0],tf=(m,x,y)=>[m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5]],mul=(m,n)=>[m[0]*n[0]+m[2]*n[1],m[1]*n[0]+m[3]*n[1],m[0]*n[2]+m[2]*n[3],m[1]*n[2]+m[3]*n[3],m[0]*n[4]+m[2]*n[5]+m[4],m[1]*n[4]+m[3]*n[5]+m[5]];
+ const push=(m,P)=>{const a=[];for(let k=0;k+1<P.length;k+=2){const t=tf(m,P[k],P[k+1]);a.push(t[0],t[1])}if(a.length>=4){out.push(a);pts+=a.length/2}};
+ const arc=(cx,cy,r,a0,a1)=>{while(a1<=a0)a1+=2*Math.PI;const n=Math.max(8,Math.ceil((a1-a0)/(Math.PI/36))),P=[];for(let k=0;k<=n;k++){const a=a0+(a1-a0)*k/n;P.push(cx+r*Math.cos(a),cy+r*Math.sin(a))}return P};
+ const bulgeSeg=(x1,y1,x2,y2,bu)=>{const d=Math.hypot(x2-x1,y2-y1);if(!bu||d<1e-9)return[x2,y2];const th=4*Math.atan(bu),r=d*(1+bu*bu)/(4*Math.abs(bu)),off=d/2*(1-bu*bu)/(2*bu),nx=-(y2-y1)/d,ny=(x2-x1)/d,cx=(x1+x2)/2+nx*off,cy=(y1+y2)/2+ny*off,a0=Math.atan2(y1-cy,x1-cx),n=Math.max(2,Math.ceil(Math.abs(th)/(Math.PI/36))),P=[];for(let k=1;k<=n;k++){const a=a0+th*k/n;P.push(cx+r*Math.cos(a),cy+r*Math.sin(a))}return P};
+ const ents=(list,m,depth)=>{for(let i=0;i<list.length;i++){const e=list[i];
+  if(e.t==='LINE')push(m,[F(e,10,0),F(e,20,0),F(e,11,0),F(e,21,0)]);
+  else if(e.t==='LWPOLYLINE'){const xs=A(e,10),ys=A(e,20),bs=[];let k=-1;e.p.forEach(q=>{if(q[0]===10)k++;if(q[0]===42)bs[k]=parseFloat(q[1])});const cl=(F(e,70,0)&1)===1,P=[];const n=xs.length;for(let j=0;j<n;j++){P.push(xs[j],ys[j]);if(bs[j]&&(j<n-1||cl)){const j2=(j+1)%n;P.push(...bulgeSeg(xs[j],ys[j],xs[j2],ys[j2],bs[j]))}}if(cl&&n)P.push(xs[0],ys[0]);push(m,P)}
+  else if(e.t==='POLYLINE'){const cl=(F(e,70,0)&1)===1,P=[];let j=i+1;while(j<list.length&&list[j].t==='VERTEX'){P.push(F(list[j],10,0),F(list[j],20,0));j++}if(cl&&P.length>=2)P.push(P[0],P[1]);push(m,P);i=j-(list[j]&&list[j].t==='SEQEND'?0:1)}
+  else if(e.t==='CIRCLE')push(m,arc(F(e,10,0),F(e,20,0),F(e,40,0),0,2*Math.PI));
+  else if(e.t==='ARC')push(m,arc(F(e,10,0),F(e,20,0),F(e,40,0),F(e,50,0)*Math.PI/180,F(e,51,360)*Math.PI/180));
+  else if(e.t==='ELLIPSE'){const cx=F(e,10,0),cy=F(e,20,0),mx=F(e,11,1),my=F(e,21,0),ra=F(e,40,1),a0=F(e,41,0),a1=F(e,42,2*Math.PI),P=[],n=72;let b1=a1;while(b1<=a0)b1+=2*Math.PI;for(let k=0;k<=n;k++){const a=a0+(b1-a0)*k/n;P.push(cx+mx*Math.cos(a)-my*ra*Math.sin(a),cy+my*Math.cos(a)+mx*ra*Math.sin(a))}push(m,P)}
+  else if(e.t==='SPLINE'){const xs=A(e,10),ys=A(e,20),fx=A(e,11),fy=A(e,21),P=[];const X=fx.length>1?fx:xs,Y=fx.length>1?fy:ys;for(let j=0;j<X.length;j++)P.push(X[j],Y[j]);push(m,P)}
+  else if(e.t==='INSERT'&&depth<4&&blocks[(e.p.find(q=>q[0]===2)||[])[1]]){const sx=F(e,41,1),sy=F(e,42,sx===1?1:1),r=F(e,50,0)*Math.PI/180,c=Math.cos(r),s=Math.sin(r),ix=F(e,10,0),iy=F(e,20,0);ents(blocks[e.p.find(q=>q[0]===2)[1]],mul(m,[c*sx,s*sx,-s*sy,c*sy,ix,iy]),depth+1)}
+  if(pts>600000)throw new Error('This drawing is very large. Try exporting only the layout lines (one layer) to a smaller DXF.')}};
+ ents(split(secs.ENTITIES||[]),M0,0);if(!out.length)throw new Error('No lines found in that DXF (only lines, polylines, arcs, circles, ellipses, splines and blocks are shown).');
+ let x0=1e30,y0=1e30,x1=-1e30,y1=-1e30;out.forEach(a=>{for(let k=0;k+1<a.length;k+=2){if(a[k]<x0)x0=a[k];if(a[k]>x1)x1=a[k];if(a[k+1]<y0)y0=a[k+1];if(a[k+1]>y1)y1=a[k+1]}});
+ const big=Math.max(x1-x0,y1-y0),dp=big>2000?1:big>50?2:4,R=v=>+v.toFixed(dp);
+ return{paths:out.map(a=>{const o=new Array(a.length);for(let k=0;k+1<a.length;k+=2){o[k]=R(a[k]-x0);o[k+1]=R(y1-a[k+1])}return o}),w:x1-x0,h:y1-y0,units}}
+const DXFU={1:1/12,2:1,4:1/304.8,5:1/30.48,6:3.28084,0:1/12};
+const BGU={mm:1/304.8,cm:1/30.48,m:3.28084,in:1/12,ft:1};
+function bgInfoTxt(){if(!bg)return'No background yet. Choose a DXF, PDF or image of your floor plan or layout.';return esc(bg.name||'Background')+' · '+({dxf:'DXF',img:bg.pdf?'PDF':'image'}[bg.kind])+' · about '+r1(bg.w*bg.s)+' ft wide, '+r1(bg.h*bg.s)+' ft tall'}
+function bgUi(){const on=!!bg;$('bgInfo').textContent='';$('bgInfo').innerHTML=bgInfoTxt();$('bgCtl').style.display=on?'':'none';if(!on)return;$('bgShow').checked=!!bg.on;$('bgW').value=r1(bg.w*bg.s);$('bgRot').value=bg.rot||0;$('bgOp').value=Math.round((bg.op==null?.5:bg.op)*100);$('bgX').value=r1(bg.x);$('bgY').value=r1(bg.y);$('bgInvRow').style.display=bg.kind==='img'?'':'none';$('bgInv').checked=!!bg.inv;$('bgUnitRow').style.display=bg.kind==='dxf'?'':'none';$('bgPageRow').style.display=bg._pdf?'':'none';$('bgMoveB').classList.toggle('pri',bgMove)}
+function bgSet(o,quiet){bg=o;bgPrep();const ok=bgSave();bgUi();draw();if(!ok&&!quiet)$('bgErr').textContent='It is shown now, but it is too big for this browser to keep after you reload.';else $('bgErr').textContent=''}
+function bgPlace(o){const W=cv.clientWidth/V.s,H=cv.clientHeight/V.s;o.x=r1(-V.ox/V.s+W/2-o.w*o.s/2);o.y=r1(-V.oy/V.s+H/2-o.h*o.s/2);o.on=1;o.op=.5;o.rot=0;return o}
+function bgFit(o,wft){o.s=wft/o.w}
+function bgBar(){let b=$('bgBar');if(!b){b=document.createElement('div');b.id='bgBar';b.style.cssText='position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:20;background:#1c1409;border:1px solid var(--acc);border-radius:12px;padding:6px 8px 6px 14px;display:none;align-items:center;gap:10px;font-size:14px';b.innerHTML='<span>Drag on the drawing to move the background</span><button class="btn pri" id="bgDone" style="min-height:34px">Done</button>';$('stage').appendChild(b);$('bgDone').onclick=()=>{bgMove=false;bgBar();bgUi();draw()}}b.style.display=bgMove?'flex':'none'}
+async function bgPdf(buf,name,page){let lib;try{lib=await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');lib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs'}catch(e){throw new Error('Could not load the PDF reader (it needs an internet connection the first time). Try exporting the PDF page as a PNG or a DXF instead.')}
+ const doc=await lib.getDocument({data:buf.slice(0)}).promise,pg=await doc.getPage(Math.max(1,Math.min(doc.numPages,page||1))),v1=pg.getViewport({scale:1}),sc=Math.min(6,4000/Math.max(v1.width,v1.height)),vp=pg.getViewport({scale:sc}),c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);await pg.render({canvasContext:x,viewport:vp}).promise;return{url:c.toDataURL('image/png'),w:c.width,h:c.height,pages:doc.numPages}}
+async function bgFile(f){$('bgErr').textContent='';const n=f.name,low=n.toLowerCase();try{
+ if(/\.dwg$/.test(low))throw new Error('DWG files cannot be read in a browser. In your CAD program use Save As / Export and choose DXF, or export a PDF, then pick that file.');
+ if(/\.dxf$/.test(low)){const t=await f.text(),r=parseDxf(t),u=DXFU[r.units]||DXFU[0],o={kind:'dxf',name:n,paths:r.paths,w:r.w,h:r.h,s:u,unit:({1:'in',2:'ft',4:'mm',5:'cm',6:'m'})[r.units]||'in'};bgSet(bgPlace(o));$('bgUnit').value=o.unit;return}
+ if(/\.pdf$/.test(low)){const buf=await f.arrayBuffer(),r=await bgPdf(buf,n,1),o={kind:'img',pdf:1,name:n,url:r.url,w:r.w,h:r.h,inv:1,s:1};bgFit(o,100);bgPlace(o);bgSet(o);bg._pdf={buf,pages:r.pages,page:1};$('bgPage').max=r.pages;$('bgPage').value=1;bgUi();return}
+ if(/\.(png|jpe?g|gif|webp|svg)$/.test(low)||/^image\//.test(f.type)){const url=await new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result);fr.onerror=()=>no(new Error('Could not read that file.'));fr.readAsDataURL(f)});const im=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(new Error('Could not open that image.'));i.src=url});let w=im.naturalWidth||1000,h=im.naturalHeight||700;const m=Math.max(w,h);if(m>4000){w=Math.round(w*4000/m);h=Math.round(h*4000/m)}const o={kind:'img',name:n,url,w,h,inv:/\.(jpe?g)$/.test(low)||!/\.svg$/.test(low)?1:0,s:1};bgFit(o,100);bgPlace(o);bgSet(o);return}
+ throw new Error('Pick a DXF, PDF, PNG, JPG or SVG file.')}catch(e){$('bgErr').textContent=e.message||String(e)}}
+(function(){bgLoadSaved();const b=$('bBg');if(b)b.onclick=()=>{bgUi();openM('mBg')};
+ $('bgPick').onclick=()=>$('bgFile').click();$('bgFile').onchange=e=>{const f=e.target.files[0];if(f)bgFile(f);e.target.value=''};
+ const up=fn=>()=>{if(!bg)return;fn();bgSave();bgUi();draw()};
+ $('bgShow').onchange=up(()=>bg.on=$('bgShow').checked?1:0);$('bgW').onchange=up(()=>{const v=+$('bgW').value;if(v>0)bg.s=v/bg.w});$('bgRot').onchange=up(()=>bg.rot=+$('bgRot').value||0);$('bgOp').oninput=up(()=>bg.op=(+$('bgOp').value||50)/100);$('bgX').onchange=up(()=>bg.x=+$('bgX').value||0);$('bgY').onchange=up(()=>bg.y=+$('bgY').value||0);
+ $('bgInv').onchange=up(()=>{bg.inv=$('bgInv').checked?1:0;bgInv()});$('bgUnit').onchange=up(()=>{const u=BGU[$('bgUnit').value]||1;bg.s=u;bg.unit=$('bgUnit').value});
+ $('bgPage').onchange=async()=>{if(!bg||!bg._pdf)return;try{const r=await bgPdf(bg._pdf.buf,bg.name,+$('bgPage').value||1);const keep=bg._pdf;bg.url=r.url;bg.w=r.w;bg.h=r.h;bg._img=null;bgPrep();bg._pdf=keep;bgSave();draw()}catch(e){$('bgErr').textContent=e.message}};
+ $('bgCenter').onclick=up(()=>{const W=cv.clientWidth/V.s,H=cv.clientHeight/V.s;bg.x=r1(-V.ox/V.s+W/2-bg.w*bg.s/2);bg.y=r1(-V.oy/V.s+H/2-bg.h*bg.s/2)});
+ $('bgZero').onclick=up(()=>{bg.x=0;bg.y=0});
+ $('bgMoveB').onclick=()=>{if(!bg)return;bgMove=true;bgBar();closeM();draw()};
+ $('bgRemove').onclick=()=>{bg=null;bgMove=false;bgBar();try{localStorage.removeItem('cycleiq-bg')}catch(e){}bgUi();draw()}})();
+
 function openM(id){$(id).classList.add('on')}function closeM(){document.querySelectorAll('.modal').forEach(m=>m.classList.remove('on'))}
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=closeM);document.querySelectorAll('.modal').forEach(m=>m.addEventListener('pointerdown',e=>{if(e.target===m){if(m.id==='mWiz')wizClose();else closeM()}}));
 const g=$('exg');EX.forEach(x=>{const b=document.createElement('button');b.className='ex';b.innerHTML='<svg viewBox="0 0 100 56">'+x.icon+'</svg><b>'+x.name+'</b><span>'+x.desc+'</span>';b.onclick=()=>load(x.build());g.appendChild(b)});
