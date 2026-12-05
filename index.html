@@ -1055,6 +1055,7 @@ function applyField(key,v){const p=I(sel[sel.length-1]);const t=new Set(sel);if(
 /* ---------- editing ops ---------- */
 const FLIP={d:'l',l:'u',u:'r',r:'d'};
 const ROTK=['stn','zone','stack','bin'];
+const magA=t=>{for(const k of [0,90,-90,180,-180])if(Math.abs(t-k)<=2)return k===-180?180:k;return t};
 const normA=v=>{v=((v%360)+540)%360-180;return v===-180?180:v};
 function curAng(i){if(!i)return null;if(ROTK.includes(i.k))return normA(num(i.ang,0));if(i.pts&&i.pts.length>=2&&(i.k==='belt'||i.k==='rail'||i.k==='track'||i.k==='dial')){const a=i.pts[0],z=i.pts[i.pts.length-1];if(Math.hypot(z[0]-a[0],z[1]-a[1])<1e-6)return null;return normA(Math.atan2(z[1]-a[1],z[0]-a[0])*180/Math.PI)}return null}
 function setAng(i,t){const cur=curAng(i);if(cur==null)return;const c=rotCenter([i]);if(!c)return;push();rotApply(i,rotSnap(i),t-cur,c[0],c[1]);if(i.pts)i.pts=i.pts.map(q=>[Math.round(q[0]*100)/100,Math.round(q[1]*100)/100]);geoAll();changed(false);render()}
@@ -1338,7 +1339,7 @@ function draw(){const d=size();ctx.setTransform(d,0,0,d,0,0);ctx.fillStyle=COL.b
  scene.items.forEach(i=>{if(i.k==='pick')drawPick(i)});
  scene.items.forEach(i=>{if(i.k==='robot')drawRobot(i)});
  scene.items.forEach(i=>{if(i.grp){const c=ctr(i),o=i.k==='dial'?dialR(i):3;if(i.k!=='dial'){const p=i.k==='belt'?C.pt(i,0):[c[0],c[1]];}}});
- drawFinals();drawRotHandle();drawGuides(x0,y0,W,H);
+ drawFinals();drawRotHandle();if(drag&&drag.mode==='pt'&&drag.lab){const b=drag.lab;txtB((b.t===0?'0\u00b0 flat':b.t+'\u00b0')+'  '+b.L+' ft',b.x,b.y-3.2,11,b.t===0||Math.abs(b.t)===90||Math.abs(b.t)===180?COL.ok:COL.acc,'700')}drawGuides(x0,y0,W,H);
  if(linkFrom){const f=I(bs(linkFrom));if(f){if(cellN(linkFrom)&&f.k==='dial'){const c=dialCell(f,cellN(linkFrom)-1);ctx.strokeStyle=COL.acc;ctx.lineWidth=3/V.s;ctx.beginPath();ctx.arc(c[0],c[1],dialCR(f)+.7,0,7);ctx.stroke()}else{const bb=bbox(f);ctx.strokeStyle=COL.acc;ctx.lineWidth=3/V.s;ctx.strokeRect(bb[0],bb[1],bb[2]-bb[0],bb[3]-bb[1])}}}
  /* limit flag */
  if(ana&&ana.bottleneck&&ana.status!=='ok'){const b=I(ana.bottleneck);if(b){const c=b.k==='dial'?[b.x,b.y]:b.k==='pick'||b.k==='tst'?ctr(b):[b.x,b.y];const off=b.k==='dial'?(b.shape==='line'?-dialCR(b)-5.5:-dialR(b)-dialCR(b)-3.2):-6.4;txt('LIMIT',c[0],c[1]+off,11,ana.status==='fail'?COL.bad:COL.tight,'center','800')}}
@@ -1377,9 +1378,11 @@ cv.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(
  if(pinch&&ptrs.size>=2){const a=[...ptrs.values()],d=Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]);V.s=Math.max(1,Math.min(60,pinch.s*d/pinch.d));const r=cv.getBoundingClientRect();V.ox=(a[0][0]+a[1][0])/2-r.left-pinch.wx*V.s;V.oy=(a[0][1]+a[1][1])/2-r.top-pinch.wy*V.s;return}
  if(!drag)return;const[wx,wy]=toW(e);
  if(drag.mode==='pan'){V.ox=drag.ox+e.clientX-drag.sx;V.oy=drag.oy+e.clientY-drag.sy}
- else if(drag.mode==='rot'){let d=(Math.atan2(wy-drag.c[1],wx-drag.c[0])-drag.a0)*180/Math.PI;d=((d%360)+540)%360-180;if(drag.abs0!=null){let t=normA(drag.abs0+d);t=e.shiftKey?Math.round(t/5)*5:Math.round(t);if(Math.abs(t)<=2)t=0;else if(Math.abs(Math.abs(t)-90)<=1)t=Math.sign(t)*90;else if(Math.abs(t)>=178)t=180;drag.abs=t;d=t-drag.abs0}else d=e.shiftKey?Math.round(d/5)*5:Math.round(d);drag.deg=d;drag.its.forEach((i,k)=>rotApply(i,drag.st[k],d,drag.c[0],drag.c[1]));geoAll()}
+ else if(drag.mode==='rot'){let d=(Math.atan2(wy-drag.c[1],wx-drag.c[0])-drag.a0)*180/Math.PI;d=((d%360)+540)%360-180;if(drag.abs0!=null){let t=normA(drag.abs0+d);t=magA(e.shiftKey?Math.round(t/5)*5:Math.round(t));drag.abs=t;d=t-drag.abs0}else d=e.shiftKey?Math.round(d/5)*5:Math.round(d);drag.deg=d;drag.its.forEach((i,k)=>rotApply(i,drag.st[k],d,drag.c[0],drag.c[1]));geoAll()}
  else if(drag.mode==='exit'){const e=exitInfo(drag.it);if(e){let d=Math.atan2(wy-e.cy,wx-e.cx)*180/Math.PI;d=Math.round(d/5)*5;[0,90,180,-90,-180].forEach(s=>{if(Math.abs(d-s)<=10)d=s});d=((d%360)+360)%360;drag.it.exa=d}}
- else if(drag.mode==='pt'){drag.it.pts[drag.i]=[r1(wx),r1(wy)];dragging=true;geoAll()}
+ else if(drag.mode==='pt'){const P=drag.it.pts,i=drag.i,ref=i>0?P[i-1]:(P[i+1]||null);let nx=wx,ny=wy;drag.lab=null;
+  if(ref&&!e.altKey){const dx=wx-ref[0],dy=wy-ref[1],L=Math.hypot(dx,dy);if(L>.05){let a=Math.atan2(dy,dx)*180/Math.PI;if(i===0&&P.length>1)a=normA(a+180);const sn=e.shiftKey?5:1;let t=magA(Math.round(a/sn)*sn);const rr=(t+(i===0&&P.length>1?180:0))*Math.PI/180,Lr=Math.round(L*10)/10;nx=ref[0]+Math.cos(rr)*Lr;ny=ref[1]+Math.sin(rr)*Lr;drag.lab={t:normA(t),L:Lr,x:nx,y:ny}}}
+  P[i]=drag.lab?[Math.round(nx*100)/100,Math.round(ny*100)/100]:[r1(nx),r1(ny)];dragging=true;geoAll()}
  else if(drag.mode==='move'){let dx=wx-drag.wx,dy=wy-drag.wy;if(!drag.moved&&Math.hypot(dx,dy)*V.s<4)return;if(!drag.moved){push();drag.moved=true;dragging=true;drag.b0=selBox()}
   if(snapOn&&!e.altKey&&drag.b0){const g=snapAlign(drag.b0,dx,dy);dx=g.dx;dy=g.dy;drag.guides=g.guides}else drag.guides=null;
   drag.st.forEach(s=>{const i=s.i;if(s.pts){i.pts=s.pts.map(p=>[r1(p[0]+dx),r1(p[1]+dy)])}else if(i.k==='robot'&&i.rail){const b=I(i.rail);if(b&&b.gp)i.pos=r1(C.near(b,wx,wy))}else if(i.k==='pick'||i.k==='tst'){const b=I(i.on);if(b&&b.gp)i.at=r1(C.near(b,wx,wy))}else if(i.k==='gate'){const b=I(i.on);if(b&&b.gp){const l=i.type==='buf'?num(i.len,6):0;i.at=r1(Math.max(0,Math.min(Math.max(0,b.len-l),C.near(b,wx,wy)-l/2)))}}else if(i.x!=null){i.x=r1(s.x+dx);i.y=r1(s.y+dy)}});geoAll()}});
